@@ -54,11 +54,45 @@ _LETTERS = dict(
 )
 
 
+# 文頭の笑い声。「はは(母)」や「ふふ」で始まる普通の語と紛れないよう、区切りが続くものだけ
+_LAUGH = re.compile(
+    rf"(^|[{_END}「『])\s*(?:あは(?:は|っ)+|はは+っ?|[うえ]?[ふへ]{{2,}}っ?)(?:[、{_END}]+|$)"
+)
+
+
+def drop_laughter(text: str) -> str:
+    """笑い声を落とす。読み上げると、わざとらしく聞こえるため。"""
+    return _LAUGH.sub(r"\1", text)
+
+
+def _rare(c: str) -> bool:
+    """JIS 第2水準以降の漢字か。"""
+    if not "\u4e00" <= c <= "\u9fff":
+        return False
+    b = c.encode("euc_jp", "replace")
+    return len(b) < 2 or b[0] >= 0xD0
+
+
+def rare_kanji_to_kana(text: str) -> str:
+    """読み間違えやすい、珍しい漢字を含む語をひらがなにする(怪訝 → けげん)。pyopenjtalk が要る。"""
+    if not any(map(_rare, text)):
+        return text
+    import pyopenjtalk
+
+    for n in pyopenjtalk.run_frontend(text):
+        word, kana = n["string"], n["read"]
+        if any(map(_rare, word)) and re.fullmatch("[ァ-ヶー]+", kana):
+            hira = "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in kana)
+            text = text.replace(word, hira)
+    return text
+
+
 def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     """翻訳専用モデルの訳を、読み上げ用の表記にする(英字・通貨・記号を読みに直す)。"""
     for k in sorted(terms or {}, key=len, reverse=True):
         # 前後が英数字のときは、別の語の一部なので触らない
         text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(k)}(?![A-Za-z0-9])", terms[k], text)
+    text = drop_laughter(text)
     num = r"(\d[\d,.]*\d|\d)((?:[万億兆]|\s?(?:million|billion))?)"
     for sign, unit in (("$", "ドル"), ("£", "ポンド"), ("€", "ユーロ")):
         text = re.sub(re.escape(sign) + num, rf"\1\2{unit}", text)

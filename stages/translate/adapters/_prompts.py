@@ -118,6 +118,36 @@ DRAFT_RULE = """
 - 否定・時期・順序(not yet、first、then など)がずれている所
 """
 
+REVIEW_SYSTEM = """あなたは、吹き替え台本の校閲者です。英語の原文と日本語の訳を突き合わせ、聞き手に
+誤った内容が伝わる訳だけを見つけて直します。"""
+
+REVIEW_USER = """{brief}
+
+# 直前の発話
+{context}
+
+# 直後の発話
+{lookahead}
+
+# 校閲する発話
+{targets}
+
+発話ごとに、原文の内容を1つずつ訳と照らし合わせ、問題のある発話だけを、直した全文とともに JSON で出力してください。
+問題が無ければ空の配列にします。
+
+直すもの:
+- 意味が変わっている。特に、順序や比較(first = 「先に」「最初に」)、否定、時期(yet)、範囲、
+  推測と断定の違い、誰が何をするのか
+- 内容が抜けている。相手を話に巻き込む言い方(「あなたもその一人になる」など)や、冗談の落ちも含む
+- 原文に無い事実が足されている
+- 訳だけを聞くと、前の発言への返しとしてかみ合わない
+直さないもの:
+- 途中で切れている発話。次の発話に続くだけなので、言葉を足して完成させない
+- 好みの問題にすぎない言い回し、文末、語順。言いよどみや繰り返しの省略。自然に聞かせるための言い換え
+
+直すときは、問題の所だけを変え、ほかの部分と口調はそのまま残します。英字・笑い声・擬音・かっこは書きません。
+problem には「原文の語句 → 訳の何が違うか」を短く書く"""
+
 ADS_SYSTEM = (
     """あなたは、ポッドキャストの編集者です。台本から、本編ではない宣伝の文を見つけます。"""
 )
@@ -166,6 +196,10 @@ ADS_SCHEMA = obj(ads=arr(obj(first={"type": "integer"}, last={"type": "integer"}
 def fix_schema(ids: list[str]) -> dict:
     one = obj(id={"type": "string", "enum": ids}, what=STR, text=STR)
     return obj(fixes=arr(one))
+
+
+def review_schema(ids: list[str]) -> dict:
+    return obj(fixes=arr(obj(id={"type": "string", "enum": ids}, problem=STR, ja=STR)))
 
 
 def translate_schema(ids: list[str]) -> dict:

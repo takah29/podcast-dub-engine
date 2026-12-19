@@ -12,7 +12,7 @@ from dub_core.schemas import Asr, SpeakerStyle, Translation, TranslationItem, Tu
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.asrfix import plausible_fix
 from dub_core.stagelib.jatext import finish, spoken_form
-from dub_core.stagelib.turns import other_hearing
+from dub_core.stagelib.turns import join_split_ends, other_hearing
 
 from . import _prompts as P
 
@@ -24,8 +24,17 @@ COMMON_DEFAULTS = {
     "retries": 2,
     # 別の ASR の asr.json。食い違う発話では両方を見せて、LLM に正しい方を判断させる
     "alt_asr": None,
+    "review": True,  # 訳し終えてから原文と突き合わせ、意味のずれた訳だけを直す
     "fix_source": False,  # 訳す前に、英語の認識誤りを LLM に直させる
 }
+
+
+# 広告に入ることを伝えるだけの文。広告を省くと意味をなさないので、LLM の判断によらず省く
+AD_BREAK = re.compile(
+    r"\b(?:after|following) (?:the|this|a)(?: (?:short|quick|brief))? break\W*$"
+    r"|^\W*(?:and )?(?:we'll|we will) be (?:right )?back\b[^,]{0,30}$",
+    re.IGNORECASE,
+)
 
 
 class TranslateAdapter(Adapter):
@@ -42,12 +51,14 @@ class TranslateAdapter(Adapter):
 
     def run(self, ctx: StageContext) -> None:
         self.ctx = ctx
-        self.repairs = self.fixed = 0
+        self.repairs = self.fixed = self.reviewed = 0
         self.alt: dict[str, str] = {}
         turns = Turns.load(ctx.path("turns.json")).turns
         todo = [t for t in turns if t.kind == "speech"]
         model = self.start(ctx)
         try:
+            joined = join_split_ends(todo)
+            todo = [t for t in todo if t.text]
             ads = self._cut_ads(todo)
             todo = [t for t in todo if t.text]
             speakers, terms = self._brief(todo)
@@ -55,12 +66,20 @@ class TranslateAdapter(Adapter):
             if self.p["fix_source"]:
                 self._fix_source(todo, self._brief_text(speakers, terms))
             done = self.translate_all(todo, speakers, terms)
+            if self.p["review"]:
+                self._review(todo, done, self._brief_text(speakers, terms))
         finally:
             self.stop()
         items = [
             done.get(t.id)
             or TranslationItem(
-                id=t.id, skip=True, reason="ad" if t.kind == "speech" else "backchannel"
+                id=t.id,
+                skip=True,
+                reason="backchannel"
+                if t.kind != "speech"
+                else "filler"
+                if t.id in joined
+                else "ad",
             )
             for t in turns
         ]
@@ -75,6 +94,7 @@ class TranslateAdapter(Adapter):
             "ads": ads,
             "repairs": self.repairs,
             "source_fixes": self.fixed,
+            "review_fixes": self.reviewed,
         }
 
     def model_name(self, started: str) -> str:
@@ -120,6 +140,7 @@ class TranslateAdapter(Adapter):
         user = P.ADS_USER.format(info=self._info(), script=script)
         found = self._json(P.ADS_SYSTEM, user, P.ADS_SCHEMA, check)["ads"]
         cut = {i for a in found for i in range(a["first"], a["last"] + 1)}
+        cut |= {i for i, (_, s) in enumerate(sents) if AD_BREAK.search(s.strip())}
         for t in {id(t): t for i, (t, _) in enumerate(sents) if i in cut}.values():
             t.text = "".join(s for i, (u, s) in enumerate(sents) if u is t and i not in cut).strip()
         for a in found:
@@ -271,6 +292,44 @@ class TranslateAdapter(Adapter):
                 skip=i["skip"],
                 reason=(i["reason"] or "filler") if i["skip"] else None,
             )
+
+    def _review(self, turns: list[Turn], done: dict[str, TranslationItem], brief: str) -> None:
+        """訳を原文と突き合わせ、意味のずれた発話だけを直す。"""
+        for window in self._windows(turns):
+            a = turns.index(window[0])
+            ids = [t.id for t in window if not done[t.id].skip]
+            if not ids:
+                continue
+
+            def lines(ts: list[Turn]) -> str:
+                return "\n".join(
+                    f"[{t.id}] {t.speaker}\n  原文: {t.text}\n  訳: {done[t.id].ja or '(省略)'}"
+                    for t in ts
+                )
+
+            def check(d: dict) -> str | None:
+                for i in d["fixes"]:
+                    i["ja"] = finish(spoken_form(i["ja"].strip()))
+                    if not i["ja"]:
+                        return f"{i['id']} の訳が空です"
+                    if m := re.search(r"[A-Za-z]{2,}", i["ja"]):
+                        return f"{i['id']} に英字「{m.group()}」が残っています。読みをカタカナで書いてください"
+                return None
+
+            user = P.REVIEW_USER.format(
+                brief=brief,
+                context=lines(turns[max(0, a - 3) : a]) or "(ここが冒頭)",
+                lookahead=lines(turns[a + len(window) :][: self.p["lookahead_turns"]])
+                or "(ここで終わり)",
+                targets=lines([t for t in window if t.id in ids]),
+            )
+            for i in self._json(P.REVIEW_SYSTEM, user, P.review_schema(ids), check)["fixes"]:
+                old = done[i["id"]]
+                if i["ja"] == old.ja:
+                    continue
+                self.ctx.log(f"訳を修正: {i['id']} {i['problem']}")
+                done[i["id"]] = old.model_copy(update={"ja": i["ja"]})
+                self.reviewed += 1
 
     def _json(self, system: str, user: str, schema: dict, check) -> dict:
         """形と内容を確かめ、だめなら指摘を添えて聞き直す。"""

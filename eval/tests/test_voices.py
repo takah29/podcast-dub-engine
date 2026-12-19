@@ -114,3 +114,10 @@ def test_median_pitch_of_voice_like_sound(hz):
     x = sum(np.sin(2 * np.pi * hz * k * t) / k for k in range(1, 12))
     assert octaves(median_pitch(x, 48000), hz) < 0.05
     assert median_pitch(np.random.default_rng(0).normal(size=48000), 48000) is None
+
+
+def test_rare_kanji_become_kana():
+    from dub_core.stagelib.jatext import rare_kanji_to_kana
+
+    assert rare_kanji_to_kana("かなり怪訝な目で見る") == "かなりけげんな目で見る"
+    assert rare_kanji_to_kana("普通の漢字です") == "普通の漢字です"

@@ -1,12 +1,18 @@
 import pytest
-from dub_core.schemas import DiarSegment, Span, Word
+from dub_core.schemas import DiarSegment, Span, Turn, Word
 from dub_core.stagelib.asrfix import plausible_fix
 from dub_core.stagelib.cer import cer, cer_with_wildcards, edit_distance, normalize_reading
 from dub_core.stagelib.chunking import speech_chunks
 from dub_core.stagelib.jatext import finish, kanji_numbers, split_sentences, spoken_form
 from dub_core.stagelib.tempo import medians, tempo
 from dub_core.stagelib.timeline import Clip, Gaps, layout, utterance_spans
-from dub_core.stagelib.turns import TurnParams, assign_speakers, build_turns, other_hearing
+from dub_core.stagelib.turns import (
+    TurnParams,
+    assign_speakers,
+    build_turns,
+    join_split_ends,
+    other_hearing,
+)
 
 
 def words(script, dur=0.3, gap=0.05):
@@ -156,6 +162,17 @@ def test_spoken_form():
     assert spoken_form("国内総生産(GDP)が") == "国内総生産が"
 
 
+def test_laughter_is_dropped():
+    assert spoken_form("あはは、確かに。ふふっ。そうですね。") == "確かに。そうですね。"
+    for keep in (
+        "ははの日です。",
+        "ふふくそうでした。",
+        "母は、元気です。",
+        "へえ、そうなんですか?",
+    ):
+        assert spoken_form(keep) == keep
+
+
 def test_kanji_numbers():
     cases = {
         "14パーセント": "十四パーセント",
@@ -259,3 +276,17 @@ def test_spoken_form_symbols():
     assert spoken_form(f"そうです{dash}。") == "そうです。"
     assert spoken_form(f"バーンズ{amp}ノーブル") == "バーンズアンドノーブル"
     assert spoken_form("終わりです)。3:30に") == "終わりです。3:30に"
+
+
+def test_join_split_ends():
+    def turns(*texts):
+        return [
+            Turn(id=f"u{i}", speaker=f"S{i}", text=t, words=[], start=i, end=i + 0.9)
+            for i, t in enumerate(texts)
+        ]
+
+    ts = turns("You are listening to Indicators of the", "Week.", "Hello.")
+    assert join_split_ends(ts) == {"u1"}
+    assert [t.text for t in ts] == ["You are listening to Indicators of the Week.", "", "Hello."]
+    assert not join_split_ends(turns("I thought you said fusion. I,", "Right."))
+    assert not join_split_ends(turns("So this is the", "That is one theory."))

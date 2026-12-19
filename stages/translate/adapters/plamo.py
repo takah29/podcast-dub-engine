@@ -75,6 +75,8 @@ class AdapterImpl(LlamaCpp):
         if p["polish"]:
             self.start(self.ctx)
             return super().translate_all(todo, speakers, terms, drafts)
+        if p["review"]:
+            self.start(self.ctx)
         return {
             k: TranslationItem(id=k, ja=finish(spoken_form(v, terms)), skip=False)
             for k, v in drafts.items()

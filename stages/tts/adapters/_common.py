@@ -15,7 +15,7 @@ import yaml
 from dub_core.schemas import Qc, Ref, Refs, Translation, TtsSegment, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.cer import missing_numbers, reading_cer
-from dub_core.stagelib.jatext import kanji_numbers, split_sentences
+from dub_core.stagelib.jatext import kanji_numbers, rare_kanji_to_kana, split_sentences
 from dub_core.stagelib.pitch import median_pitch, octaves
 from dub_core.stagelib.tempo import medians, rate, tempo
 
@@ -350,7 +350,8 @@ class TtsAdapter(Adapter):
         if not job.ref.path:
             raise RuntimeError(f"{job.ref.speaker} の手本音声がありません(標準音声は未実装)")
         dst, tmp = self.ctx.path(rel), self.ctx.path("tts", "_try.wav")
-        spoken = replace(job, text=kanji_numbers(job.text)) if self.p["kanji_numbers"] else job
+        text = rare_kanji_to_kana(job.text)
+        spoken = replace(job, text=kanji_numbers(text) if self.p["kanji_numbers"] else text)
         ref_path = self.ctx.path(job.ref.path)
         if ref_path not in self.pitch:
             x, sr = sf.read(ref_path, dtype="float32", always_2d=True)

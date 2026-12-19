@@ -202,6 +202,24 @@ def build_turns(words: list[Word], p: TurnParams | None = None) -> list[Turn]:
     return [t.model_copy(update={"id": f"u{n:04d}"}) for n, t in enumerate(out, 1)]
 
 
+def join_split_ends(turns: list[Turn], max_words: int = 2, max_gap: float = 1.0) -> set[str]:
+    """話者の判定の揺れで、文の最後の1〜2語だけが次の発話に分かれたものを、前の発話に戻す。
+
+    句読点なしで途切れた発話の直後に、ごく短い発話が続く場合だけを対象にする。空にした発話の id を返す。
+    """
+    moved: set[str] = set()
+    for a, b in zip(turns, turns[1:], strict=False):
+        if (
+            a.text
+            and a.text.rstrip()[-1:].isalnum()
+            and 0 < len(b.text.split()) <= max_words
+            and b.start - a.end <= max_gap
+        ):
+            a.text, b.text = f"{a.text.rstrip()} {b.text.strip()}", ""
+            moved.add(b.id)
+    return moved
+
+
 def other_hearing(text: str, start: float, end: float, words: list[Word]) -> str | None:
     """同じ区間を別の ASR がどう聞き取ったか。元の発話と(大文字や句読点を除いて)同じなら None。
 
