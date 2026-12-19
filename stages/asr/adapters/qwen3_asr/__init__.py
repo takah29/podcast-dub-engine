@@ -13,7 +13,8 @@ class AdapterImpl(ChunkedAsr):
     DEFAULTS = {
         "model": "Qwen/Qwen3-ASR-1.7B",
         "aligner": "Qwen/Qwen3-ForcedAligner-0.6B",
-        "use_context": True,  # 番組情報を文脈として渡す
+        # 番組情報を文脈として渡す。発話の無い所で、渡した文を復唱することがある(評価で確認)
+        "use_context": False,
     }
 
     def load(self, ctx: StageContext) -> str:
