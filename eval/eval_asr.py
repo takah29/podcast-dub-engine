@@ -14,7 +14,15 @@ from dub_core.schemas import Asr, Vad
 from dub_eval.reference import load_reference
 from dub_eval.run import RUNS, candidates, ep_name, episodes, link, prepared, stage
 from dub_eval.scorer import rtf
-from dub_eval.wer import Rules, silence_insertions, term_recall, wer
+from dub_eval.wer import (
+    Rules,
+    align,
+    drop_untranscribed,
+    normalize,
+    raw_tokens,
+    silence_insertions,
+    term_recall,
+)
 
 
 def run(args: list[str]) -> None:
@@ -37,21 +45,27 @@ def run(args: list[str]) -> None:
 
 def score() -> None:
     rules = Rules.load()
-    terms = (
-        json.loads((RUNS / "terms.json").read_text("utf-8"))
-        if (RUNS / "terms.json").exists()
-        else {}
-    )
-    rows, errors = [], {}
-    for name in candidates("asr"):
-        for ep in episodes():
+    opt = frozenset(p.replace(" ", "_") for p in rules.optional)
+    f = RUNS / "terms.json"
+    terms = json.loads(f.read_text("utf-8")) if f.exists() else {}
+    rows, errors, skipped = [], {}, {}
+    for ep in episodes():
+        ran = {}
+        for name in candidates("asr"):
             work = RUNS / "asr" / name / ep_name(ep)
-            if not (work / "asr.json").exists():
-                continue
-            asr, vad = Asr.load(work / "asr.json"), Vad.load(work / "vad.json")
+            if (work / "asr.json").exists():
+                words = [w for s in Asr.load(work / "asr.json").segments for w in s.words]
+                ran[name] = (work, words, " ".join(w.text for w in words))
+        text = " ".join(x.text for x in load_reference(ep) or [])
+        raw_ref, ref = raw_tokens(text), normalize(text, rules)
+        raw, raw_cut = drop_untranscribed(
+            raw_ref, {n: raw_tokens(h) for n, (_, _, h) in ran.items()}
+        )
+        norm, _ = drop_untranscribed(ref, {n: normalize(h, rules) for n, (_, _, h) in ran.items()})
+        skipped[ep_name(ep)] = raw_cut if text else []
+        for name, (work, words, hyp) in ran.items():
+            vad = Vad.load(work / "vad.json")
             rec = json.loads((work / "manifest.json").read_text("utf-8"))["stages"]["asr"]
-            words = [w for s in asr.segments for w in s.words]
-            hyp = " ".join(w.text for w in words)
             row = {
                 "candidate": name,
                 "episode": ep_name(ep),
@@ -60,19 +74,25 @@ def score() -> None:
                 "rtf": rtf(rec["seconds"], vad.duration),
                 "vram_mb": rec["peak_vram_mb"],
             }
-            if ref := load_reference(ep):
-                text = " ".join(x.text for x in ref)
-                raw, norm = wer(text, hyp), wer(text, hyp, rules)
-                row |= {"wer_raw": raw.wer, "wer": norm.wer, "ref_words": norm.ref_words}
-                row |= {"sub": norm.sub, "del": norm.dele, "ins": norm.ins}
-                errors.setdefault(name, Counter()).update(norm.errors)
+            if text:
+                r = align(ref, norm[name], opt)
+                row |= {"wer_raw": align(raw_ref, raw[name]).wer, "wer": r.wer}
+                row |= {"ref_words": r.ref_words, "sub": r.sub, "del": r.dele, "ins": r.ins}
+                errors.setdefault(name, Counter()).update(r.errors)
             if t := terms.get(ep_name(ep)):
                 row["term_recall"], row["terms_missed"] = term_recall(t, hyp, rules)
             rows.append(row)
-    out = {"rows": rows, "top_errors": {n: c.most_common(20) for n, c in errors.items()}}
+    out = {
+        "rows": rows,
+        "top_errors": {n: c.most_common(20) for n, c in errors.items()},
+        "untranscribed": skipped,
+    }
     (RUNS / "asr_scores.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), "utf-8")
     for r in rows:
         print({k: round(v, 4) if isinstance(v, float) else v for k, v in r.items()})
+    for ep, t in skipped.items():
+        for x in t:
+            print(f"採点から除外 {ep}: {x}")
 
 
 if __name__ == "__main__":

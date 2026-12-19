@@ -64,6 +64,24 @@ def resolve_env(stage: str, adapter: str) -> StageEnv:
     return StageEnv(name, project, env_root() / name)
 
 
+def clean_environ() -> dict[str, str]:
+    """ステージのプロセスに渡す環境変数。呼び出し側の Python と CUDA の設定を持ち込まない。
+
+    LD_LIBRARY_PATH がシステムの CUDA を指していると、PyTorch が同梱の版ではなくそちらの
+    cuBLAS を読み込み、版が違うときに行列演算が失敗する。
+    """
+    drop = ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME", "LD_LIBRARY_PATH")
+    out = {k: v for k, v in os.environ.items() if k not in drop}
+    libs = [
+        d
+        for d in os.environ.get("LD_LIBRARY_PATH", "").split(os.pathsep)
+        if d and not any(next(Path(d).glob(f"{n}.so*"), None) for n in ("libcublas", "libcudart"))
+    ]
+    if libs:
+        out["LD_LIBRARY_PATH"] = os.pathsep.join(libs)
+    return out
+
+
 def setup_env(env: StageEnv, log=print) -> None:
     if env.ready():
         log(f"[setup] {env.name}: 構築済み")
@@ -72,7 +90,7 @@ def setup_env(env: StageEnv, log=print) -> None:
     if not uv:
         raise EnvError("uv が見つかりません。https://docs.astral.sh/uv/ から入れてください")
     log(f"[setup] {env.name}: 構築中 → {env.path}")
-    environ = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "PYTHONPATH")}
+    environ = clean_environ()
     environ["UV_PROJECT_ENVIRONMENT"] = str(env.path)
     r = subprocess.run(
         [uv, "sync", "--frozen", "--no-dev", "--project", str(env.project)], env=environ

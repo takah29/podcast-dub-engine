@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import tempfile
 from pathlib import Path
+
+from dub_core.envs import clean_environ
 
 SCORERS = Path(__file__).resolve().parent.parent / "scorers"
 
@@ -16,7 +17,7 @@ def run_scorer(name: str, items: list[dict]) -> list[float]:
     with tempfile.TemporaryDirectory() as t:
         src, dst = Path(t) / "in.json", Path(t) / "out.json"
         src.write_text(json.dumps(items, ensure_ascii=False), "utf-8")
-        env = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "PYTHONPATH")}
+        env = clean_environ()
         subprocess.run(
             ["uv", "run", "--script", str(SCORERS / f"{name}.py"), str(src), str(dst)],
             check=True,

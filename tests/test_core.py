@@ -164,3 +164,18 @@ def test_schema_roundtrip_and_strictness(tmp_path):
 def test_schemas_import_is_light():
     code = "import dub_core.schemas,sys; bad={'torch','numpy','yaml','transformers'}&set(sys.modules); assert not bad, bad"
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_clean_environ_drops_system_cuda(tmp_path, monkeypatch):
+    from dub_core.envs import clean_environ
+
+    cuda, other = tmp_path / "cuda", tmp_path / "other"
+    cuda.mkdir(), other.mkdir()
+    (cuda / "libcublas.so.12").touch()
+    monkeypatch.setenv("LD_LIBRARY_PATH", f"{cuda}:{other}")
+    monkeypatch.setenv("PYTHONPATH", "x")
+    env = clean_environ()
+    assert env["LD_LIBRARY_PATH"] == str(other)
+    assert "PYTHONPATH" not in env
+    monkeypatch.setenv("LD_LIBRARY_PATH", str(cuda))
+    assert "LD_LIBRARY_PATH" not in clean_environ()

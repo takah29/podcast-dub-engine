@@ -7,7 +7,7 @@ from dub_core.stagelib.cer import missing_numbers, reading, reading_cer
 from dub_eval import judge
 from dub_eval.diar import der
 from dub_eval.scorer import rtf
-from dub_eval.wer import Rules, normalize, silence_insertions, term_recall, wer
+from dub_eval.wer import Rules, drop_untranscribed, normalize, silence_insertions, term_recall, wer
 
 R = Rules.load()
 
@@ -78,6 +78,18 @@ def test_missing_numbers():
     assert missing_numbers("14パーセントの差", "124%の差") == ["14"]
     assert missing_numbers("3,000ドルと2.5倍", "3000ドルと2.5倍") == []
     assert missing_numbers("今日は3人です", "今日は三人です") == []
+
+
+def test_drop_untranscribed():
+    ref = "hello i am neil let us start the show".split()
+    promo = "you can find our new video version online".split()
+    spoken = ref[:4] + promo + ref[4:]
+    # 1つの候補だけの長い挿入は、作文なので残す
+    made_up = spoken + "thank you for watching please subscribe now".split()
+    kept, cut = drop_untranscribed(ref, {"a": spoken, "b": made_up, "c": ref})
+    assert kept["a"] == ref and kept["c"] == ref
+    assert kept["b"] == ref + made_up[len(spoken) :]
+    assert cut == [" ".join(promo)]
 
 
 def test_rtf():

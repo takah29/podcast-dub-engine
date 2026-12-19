@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import __version__
 from .config import Config, StageConfig, digest
-from .envs import resolve_env, stage_dir
+from .envs import clean_environ, resolve_env, stage_dir
 from .gpu import VramMonitor
 from .paths import lock_path
 from .schemas import Manifest, Meta, StageRecord, StageRequest, StageResult
@@ -242,11 +242,7 @@ class Runner:
             meta=self.meta,
             engine_version=__version__,
         )
-        environ = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME")
-        }
+        environ = clean_environ()
         environ["PATH"] = f"{env.path / 'bin'}{os.pathsep}{environ.get('PATH', '')}"
         environ.setdefault("PYTHONUNBUFFERED", "1")
         environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")

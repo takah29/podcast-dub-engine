@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import yaml
@@ -106,6 +107,43 @@ def wer(ref: str, hyp: str, rules: Rules | None = None) -> WerResult:
         return align(raw_tokens(ref), raw_tokens(hyp))
     opt = frozenset(p.replace(" ", "_") for p in rules.optional)
     return align(normalize(ref, rules), normalize(hyp, rules), opt)
+
+
+def _extra_runs(a: list[str], b: list[str], min_run: int) -> list[tuple[int, int, int]]:
+    """b にだけある、min_run 語以上の続き。(a での位置, b での開始, 終了)"""
+    ops = SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes()
+    return [
+        (a1, b1, b2)
+        for op, a1, a2, b1, b2 in ops
+        if op in ("insert", "replace") and (b2 - b1) - 2 * (a2 - a1) >= min_run
+    ]
+
+
+def drop_untranscribed(
+    ref: list[str], hyps: dict[str, list[str]], min_run: int = 5
+) -> tuple[dict[str, list[str]], list[str]]:
+    """音声にはあるのに公式の文字起こしに載っていない部分を、認識結果から除く。
+
+    番組の案内などは文字起こしで省かれることがある。半数を超える候補が同じ位置で似た語の続きを
+    出したときだけ、実際に話されているとみなす。1つの候補だけの長い挿入は、作文として誤りに残す。
+    返り値は、除いた後の認識結果と、除いた部分の文面(確認用)。
+    """
+    runs = [(n, *r) for n, h in hyps.items() for r in _extra_runs(ref, h, min_run)]
+    cut: dict[str, set[int]] = {n: set() for n in hyps}
+    texts: dict[int, str] = {}
+    for n, at, s, e in runs:
+        mine = hyps[n][s:e]
+        votes = {
+            m
+            for m, at2, s2, e2 in runs
+            if abs(at2 - at) <= 3
+            and SequenceMatcher(a=mine, b=hyps[m][s2:e2], autojunk=False).ratio() >= 0.5
+        }
+        if len(votes) > len(hyps) / 2:
+            cut[n].update(range(s, e))
+            texts.setdefault(at, " ".join(mine))
+    kept = {n: [w for i, w in enumerate(h) if i not in cut[n]] for n, h in hyps.items()}
+    return kept, [texts[k] for k in sorted(texts)]
 
 
 def silence_insertions(words: list[Word], speech: list[Span], margin: float = 0.2) -> int:
