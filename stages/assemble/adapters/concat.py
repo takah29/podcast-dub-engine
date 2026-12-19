@@ -19,6 +19,41 @@ def speech_level(x: np.ndarray, sr: int) -> float:
     return float(np.sqrt(e[e > e.max() * 1e-3].mean())) if len(e) and e.max() > 0 else 0.0
 
 
+def smooth_edges(x: np.ndarray, sr: int, fade_in: float = 0.008, fade_out: float = 0.03):
+    """両端を滑らかに消す。背景音や声が急に始まったり切れたりすると、プチッと聞こえるため。"""
+    x = np.array(x, dtype=np.float32)
+    a, b = min(int(fade_in * sr), len(x) // 2), min(int(fade_out * sr), len(x) // 2)
+    if a and b:
+        x[:a] *= np.sin(np.linspace(0, np.pi / 2, a, dtype=np.float32)) ** 2
+        x[-b:] *= np.cos(np.linspace(0, np.pi / 2, b, dtype=np.float32)) ** 2
+    return x
+
+
+def remove_ticks(x: np.ndarray, sr: int, level: float = -50.0, loudest: float = -30.0):
+    """文中の無音にある、孤立した短く小さな雑音を消す。
+
+    前後に 60 ミリ秒以上の静けさがあるものだけを対象にする。「か」「た」などの子音は、
+    直後に母音が続くので残る。
+    """
+    h = int(sr * 0.005)
+    n = len(x) // h
+    if n < 40:
+        return x
+    e = 10 * np.log10((x[: n * h].reshape(-1, h) ** 2).mean(1) + 1e-18)
+    e -= np.percentile(e, 80)
+    edges = np.flatnonzero(np.diff(np.r_[0, (e > level).astype(int), 0])).reshape(-1, 2)
+    gain = np.ones(n, dtype=np.float32)
+    for k in range(1, len(edges) - 1):
+        a, b = edges[k]
+        quiet = min(a - edges[k - 1][1], edges[k + 1][0] - b)
+        if b - a <= 8 and quiet >= 12 and e[a:b].max() < loudest:
+            gain[a - 2 : b + 2] = 0
+    if gain.all():
+        return x
+    smooth = np.interp(np.arange(len(x)), np.arange(n) * h + h / 2, gain)
+    return x * smooth.astype(np.float32)
+
+
 class AdapterImpl(Adapter):
     DEFAULTS = {
         "gap_speaker_change": 0.30,
@@ -43,7 +78,8 @@ class AdapterImpl(Adapter):
 
         audio = {}
         for s in segs:
-            audio[s.path] = self._read(ctx.path(s.path), sr, s.tempo * self.p["speed"])
+            x = self._read(ctx.path(s.path), sr, s.tempo * self.p["speed"])
+            audio[s.path] = smooth_edges(remove_ticks(x, sr), sr)
         # 話者ごとの音量差をなくす(文ごとの強弱は残す)
         for spk in {speaker[s.utt_id] for s in segs}:
             paths = [s.path for s in segs if speaker[s.utt_id] == spk]
