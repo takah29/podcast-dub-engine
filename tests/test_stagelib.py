@@ -1,5 +1,6 @@
 import pytest
 from dub_core.schemas import DiarSegment, Span, Word
+from dub_core.stagelib.asrfix import plausible_fix
 from dub_core.stagelib.cer import cer, edit_distance, normalize_reading
 from dub_core.stagelib.chunking import speech_chunks
 from dub_core.stagelib.jatext import finish, kanji_numbers, split_sentences, spoken_form
@@ -210,3 +211,24 @@ def test_full_width_marks():
     ]
     assert finish(f"そうですか{q}") == f"そうですか{q}"
     assert spoken_form("約20\uff05\uff08補足\uff09です") == "約20パーセントです"
+
+
+def test_plausible_fix():
+    assert plausible_fix("Going, Dorelen, to the movies?", "Going, Dorelon, to the movies?") == (
+        "Going, Dorelon, to the movies?"
+    )
+    assert plausible_fix("our N P R colleagues", "our NPR colleagues") == "our NPR colleagues"
+    # 言い換え、数字や題名の「訂正」、語の付け足しは認めない
+    for old, new in [
+        ("I saw Dune Part 3 today.", "I saw Dune Part Two today."),
+        ("You are going to be a part of it.", "You are talking about it."),
+        ("It is brutal.", "Ouch. It is brutal."),
+        ("about 9 percent", "about 90 percent"),
+    ]:
+        assert plausible_fix(old, new) == old
+    # 別の ASR が同じ語を聞いていれば認める
+    assert plausible_fix("That is brutal.", "Ouch. That is brutal.", "ouch that is brutal") == (
+        "Ouch. That is brutal."
+    )
+    # 1文に良い修正と悪い修正が混ざっていれば、良い方だけを採る
+    assert plausible_fix("Dorelen likes Part 3.", "Dorelon likes Part Two.") == "Dorelon likes Part 3."

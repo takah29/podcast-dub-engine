@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 from dub_core.schemas import Asr, SpeakerStyle, Translation, TranslationItem, Turn, Turns
 from dub_core.stage_api import Adapter, StageContext
+from dub_core.stagelib.asrfix import plausible_fix
 from dub_core.stagelib.jatext import finish, spoken_form
 from dub_core.stagelib.turns import other_hearing
 
@@ -197,13 +198,15 @@ class TranslateAdapter(Adapter):
                 "fixes"
             ]:
                 old, new = src[i["id"]].text, i["text"].strip()
-                if abs(len(new.split()) - len(old.split())) > max(3, 0.3 * len(old.split())):
-                    self.ctx.log(f"長さが変わりすぎる修正を見送り: {i['id']} {i['what']}")
-                elif new and new != old:
-                    self.ctx.log(f"認識誤りを修正: {i['id']} {i['what']}")
-                    src[i["id"]].text = i["text"].strip()
-                    self.alt.pop(i["id"], None)  # 直した後は見せない
-                    fixed += 1
+                got = plausible_fix(old, new, self.alt.get(i["id"], ""))
+                if got == old:
+                    if new and new != old:
+                        self.ctx.log(f"認識誤りとは思えない修正を見送り: {i['id']} {i['what']}")
+                    continue
+                self.ctx.log(f"認識誤りを修正: {i['id']} {old!r} → {got!r}")
+                src[i["id"]].text = got
+                self.alt.pop(i["id"], None)  # 直した後は見せない
+                fixed += 1
         self.fixed = fixed
 
     # ---- 翻訳 ----

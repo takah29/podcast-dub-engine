@@ -1,0 +1,24 @@
+[project]
+name = "dub-stage-tts-x-voice"
+version = "0"
+requires-python = "==3.11.*"
+dependencies = ["pydantic>=2.7", "x-voice", "torch==2.8.*", "torchaudio==2.8.*", "torchcodec==0.7.*", "faster-whisper==1.2.1", "pyopenjtalk-plus", "soundfile", "soxr", "numpy"]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+# pyopenjtalk-plus と同じ場所に入って壊し合うので、入れない
+override-dependencies = ["pyopenjtalk; sys_platform == 'never'"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchaudio = { index = "pytorch-cu128" }
+x-voice = { git = "https://github.com/sunnyxrxrx/X-Voice", rev = "e34c380fa6b938ba473978479851664d3ae19061" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.dub]
+cuda_torch = true
