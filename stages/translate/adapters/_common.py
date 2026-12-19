@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 from dub_core.schemas import Asr, SpeakerStyle, Translation, TranslationItem, Turn, Turns
 from dub_core.stage_api import Adapter, StageContext
+from dub_core.stagelib.jatext import finish, spoken_form
 from dub_core.stagelib.turns import other_hearing
 
 from . import _prompts as P
@@ -251,6 +252,8 @@ class TranslateAdapter(Adapter):
 
         def check(d: dict) -> str | None:
             got = [i["id"] for i in d["items"]]
+            for i in d["items"]:  # 機械的に直せる略語・記号・句点は、聞き直さずに直す
+                i["ja"] = finish(spoken_form(i["ja"].strip()))
             if sorted(got) != sorted(ids):
                 return f"id が合いません。{ids} を1つずつ出力してください"
             for i in d["items"]:

@@ -2,7 +2,7 @@ import pytest
 from dub_core.schemas import DiarSegment, Span, Word
 from dub_core.stagelib.cer import cer, edit_distance, normalize_reading
 from dub_core.stagelib.chunking import speech_chunks
-from dub_core.stagelib.jatext import kanji_numbers, split_sentences, spoken_form
+from dub_core.stagelib.jatext import finish, kanji_numbers, split_sentences, spoken_form
 from dub_core.stagelib.timeline import Clip, Gaps, layout, utterance_spans
 from dub_core.stagelib.turns import TurnParams, assign_speakers, build_turns, other_hearing
 
@@ -185,4 +185,14 @@ def test_first_word_of_a_sentence_follows_the_rest():
     assert [(t.speaker, t.text) for t in ts] == [
         ("A", "Thanks, Nora."),
         ("B", "Thanks, David. See you."),
+    ]
+
+
+def test_finish():
+    assert [finish(s) for s in ("そうです", "本当?", "「はい」", "それで、", "")] == [
+        "そうです。",
+        "本当?",
+        "「はい」",
+        "それで。",
+        "",
     ]

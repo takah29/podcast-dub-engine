@@ -21,6 +21,11 @@ FEEDS = {
     "marketplace-tech": "https://feeds.publicradio.org/public_feeds/marketplace-tech",
     "6min-english": "https://podcasts.files.bbci.co.uk/p02pc9tn.rss",
 }
+NAMES = {
+    "indicator": "The Indicator from Planet Money (NPR)",
+    "marketplace-tech": "Marketplace Tech",
+    "6min-english": "6 Minute English (BBC Learning English)",
+}
 # (番組, 配信日, 文字起こしページ)
 EPISODES = [
     ("indicator", "2026-12-18", "https://www.npr.org/transcripts/nx-s1-6083959"),
@@ -71,7 +76,7 @@ def main() -> None:
         if not audio.exists():
             audio.write_bytes(get(item.find("enclosure").attrib["url"]))
         meta = {
-            "show": show,
+            "show": NAMES[show],
             "title": item.findtext("title").strip(),
             "show_notes": to_text(item.findtext("description") or ""),
         }

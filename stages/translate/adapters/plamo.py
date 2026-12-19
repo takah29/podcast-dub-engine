@@ -9,7 +9,7 @@ import json
 import urllib.request
 
 from dub_core.schemas import SpeakerStyle, TranslationItem, Turn
-from dub_core.stagelib.jatext import spoken_form
+from dub_core.stagelib.jatext import finish, spoken_form
 
 from .llama_cpp import AdapterImpl as LlamaCpp
 from .llama_cpp import LlamaServer
@@ -71,7 +71,7 @@ class AdapterImpl(LlamaCpp):
             self.start(self.ctx)
             return super().translate_all(todo, speakers, terms, drafts)
         return {
-            k: TranslationItem(id=k, ja=spoken_form(v, terms), skip=False)
+            k: TranslationItem(id=k, ja=finish(spoken_form(v, terms)), skip=False)
             for k, v in drafts.items()
         }
 

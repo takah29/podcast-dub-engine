@@ -70,6 +70,11 @@ def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     )
 
 
+def finish(text: str) -> str:
+    """文末に句点を補う。無いと TTS の文末の抑揚が不安定になる。"""
+    return text if not text or text[-1] in "。!?!?…」』" else text.rstrip("、,. ") + "。"
+
+
 _SENT = re.compile(r".+?(?:[。!?!?…]+[」』)]*|$)", re.DOTALL)
 
 
