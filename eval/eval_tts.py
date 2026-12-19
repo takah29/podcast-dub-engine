@@ -17,7 +17,7 @@ from dub_core.schemas import Qc, Refs, Translation, Turns
 from dub_eval.run import ROOT, RUNS, candidates, ep_name, episodes, link, prepared, stage
 from dub_eval.scorer import rtf, speaker_similarity, utmos
 
-DIAR, TRANSLATION = "nemotron-3-diarization", "gemma4-26b"
+DIAR, TRANSLATION = "nemotron-3-diarization", "plamo-8b+polish"
 EPISODES = ["indicator_2026-12-18", "6min-english_2026-12-10"]
 LISTEN_EPISODE = "indicator_2026-12-18"
 SPEAKERS, UTTERANCES = 2, 5
