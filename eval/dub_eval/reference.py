@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from pathlib import Path
 
 
@@ -80,3 +81,30 @@ def load_reference(episode: Path) -> list[Line] | None:
         return None
     text = raw.read_text("utf-8")
     return parse_bbc(text) if "\nTRANSCRIPT\n" in text else parse_npr(text)
+
+
+def spans_for_turns(turns: list[str], reference: str) -> list[str]:
+    """認識結果の各発話に対応する、公式文字起こしの部分を返す。
+
+    訳は、認識結果ではなく実際に話された内容を基準に採点する。そうすれば、認識の誤りを
+    訳で取り戻せたかどうかが点数に出る。公式の本文は、漏れも重なりもなく発話に割り当てる。
+    """
+
+    def norm(w: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", w.lower())
+
+    ref = reference.split()
+    hyp = [(norm(w), i) for i, t in enumerate(turns) for w in t.split()]
+    sm = SequenceMatcher(a=[h[0] for h in hyp], b=[norm(w) for w in ref], autojunk=False)
+    owner: list[int | None] = [None] * len(ref)
+    for op, a1, a2, b1, b2 in sm.get_opcodes():
+        if op in ("equal", "replace"):
+            for b in range(b1, b2):
+                # 置き換わった区間は、長さの比で対応させる
+                owner[b] = hyp[a1 + (b - b1) * (a2 - a1) // (b2 - b1)][1]
+    last = next((o for o in owner if o is not None), 0)
+    out: list[list[str]] = [[] for _ in turns]
+    for w, o in zip(ref, owner, strict=True):
+        last = last if o is None else o  # 認識が落とした語は、直前の発話に付ける
+        out[last].append(w)
+    return [" ".join(x) for x in out]

@@ -1,4 +1,4 @@
-from dub_eval.reference import parse_bbc, parse_npr
+from dub_eval.reference import parse_bbc, parse_npr, spans_for_turns
 
 
 def test_npr_names_and_stage_directions():
@@ -30,3 +30,11 @@ def test_bbc_name_lines():
     got = parse_bbc(t)
     assert [x.speaker for x in got] == ["Ann", "Bob"] * 3 + ["Mary Major", "Ann"]
     assert got[-1].text == "Bye."
+
+
+def test_spans_for_turns():
+    ref = "He moved to Sun Valley. Really? Yes, um, in May of last year."
+    got = spans_for_turns(["he moved to some valley", "Really?", "yes in May of last year"], ref)
+    assert got == ["He moved to Sun Valley.", "Really?", "Yes, um, in May of last year."]
+    # 丸ごと聞き落とした発話も、公式の本文からは消えない
+    assert " ".join(spans_for_turns(["he moved", "in May"], ref)) == ref
