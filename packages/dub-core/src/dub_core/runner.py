@@ -246,6 +246,7 @@ class Runner:
         environ["PATH"] = f"{env.path / 'bin'}{os.pathsep}{environ.get('PATH', '')}"
         environ.setdefault("PYTHONUNBUFFERED", "1")
         environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+        environ.setdefault("PYTHONFAULTHANDLER", "1")  # 異常終了した場所をログに残す
         boot = Path(__file__).with_name("_stage_boot.py")
         with tempfile.TemporaryDirectory(prefix="dub-") as tmp:
             req.save(Path(tmp) / "request.json")

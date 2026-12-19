@@ -1,3 +1,4 @@
 # 候補名 → diarize ステージの設定
 sortformer-4spk-v2.1: {adapter: sortformer, params: {model: nvidia/diar_streaming_sortformer_4spk-v2.1}}
 nemotron-3-diarization: {adapter: sortformer, params: {model: nvidia/Nemotron-3-Diarization, cache_len: 264}}
+pyannote-community-1: {adapter: pyannote_audio, params: {model: pyannote/speaker-diarization-community-1}}
