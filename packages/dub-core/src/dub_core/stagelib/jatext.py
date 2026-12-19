@@ -127,7 +127,7 @@ def lost_numbers(en: str, ja: str) -> list[str]:
     """
     have = {n.lstrip("0") for n in re.findall(r"\d+(?:\.\d+)?", _plain_digits(ja))}
     out = []
-    for m in re.finditer(r"(?<![\w.])\d+(?:,\d{3})*(?:\.\d+)?", en):
+    for m in re.finditer(r"(?<![\w.])(?<![A-Za-z]-)\d+(?:,\d{3})*(?:\.\d+)?", en):
         after = en[m.end() :]
         n = m.group().replace(",", "").lstrip("0")
         if not n or len(n.split(".")[0]) > 4 or re.match(rf"[\s-]*{_SCALE}", after):
