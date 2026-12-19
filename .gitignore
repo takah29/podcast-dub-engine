@@ -122,3 +122,9 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# 評価データ(著作物)と生成物はコミットしない
+eval/data/*/
+eval/runs/
+eval/listen/*
+!eval/listen/.gitkeep
