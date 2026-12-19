@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 
 from ..schemas import DiarSegment, Turn, Word
 
@@ -189,3 +190,30 @@ def build_turns(words: list[Word], p: TurnParams | None = None) -> list[Turn]:
         parts = _split_long(t, p.max_turn_sec)
         out += parts + back.get(k, [])
     return [t.model_copy(update={"id": f"u{n:04d}"}) for n, t in enumerate(out, 1)]
+
+
+def other_hearing(text: str, start: float, end: float, words: list[Word]) -> str | None:
+    """同じ区間を別の ASR がどう聞き取ったか。元の発話と(大文字や句読点を除いて)同じなら None。
+
+    区間の端では、隣の発話の語が時刻のずれで混じる。元の発話の端の語と揃う所まで削る。
+    """
+    near = [w for w in words if start - 0.4 <= (w.start + w.end) / 2 <= end + 0.4]
+    if not near:
+        return None
+    inside = [start <= (w.start + w.end) / 2 <= end for w in near]
+    a = [normalize(w) for w in text.split()]
+    b = [normalize(w.text) for w in near]
+    blocks = [m for m in SequenceMatcher(a=a, b=b, autojunk=False).get_matching_blocks() if m.size]
+    if not blocks:
+        kept = [w.text for w, ok in zip(near, inside, strict=True) if ok]
+        return " ".join(kept) or None
+    first, last = blocks[0], blocks[-1]
+    lo, hi = first.b, last.b + last.size
+    # 端の語どうしが揃っていなければ、区間の中にある語までは含める
+    if first.a > 0:
+        lo = min(lo, inside.index(True) if True in inside else lo)
+    if last.a + last.size < len(a):
+        hi = max(hi, len(inside) - inside[::-1].index(True) if True in inside else hi)
+    if [x for x in a if x] == [x for x in b[lo:hi] if x]:
+        return None
+    return " ".join(w.text for w in near[lo:hi])

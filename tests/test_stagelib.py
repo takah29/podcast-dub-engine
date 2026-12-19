@@ -4,7 +4,7 @@ from dub_core.stagelib.cer import cer, edit_distance, normalize_reading
 from dub_core.stagelib.chunking import speech_chunks
 from dub_core.stagelib.jatext import kanji_numbers, split_sentences, spoken_form
 from dub_core.stagelib.timeline import Clip, Gaps, layout, utterance_spans
-from dub_core.stagelib.turns import TurnParams, assign_speakers, build_turns
+from dub_core.stagelib.turns import TurnParams, assign_speakers, build_turns, other_hearing
 
 
 def words(script, dur=0.3, gap=0.05):
@@ -154,3 +154,17 @@ def test_kanji_numbers():
     }
     for src, want in cases.items():
         assert kanji_numbers(src) == want
+
+
+def test_other_hearing():
+    alt = words([("A", "Right."), ("B", "He moved to Sun Valley in May."), ("A", "Nice one.")])
+    b = [w for w in alt if w.speaker == "B"]
+    at = (b[0].start, b[-1].end)
+    # 大文字・句読点だけの違いは、食い違いに数えない
+    assert other_hearing("he moved to Sun Valley in May", *at, alt) is None
+    # 時刻が少しずれても、隣の発話の語を巻き込まない
+    off = (at[0] - 0.2, at[1] + 0.1)
+    assert other_hearing("He moved to some valley in May.", *off, alt) == (
+        "He moved to Sun Valley in May."
+    )
+    assert other_hearing("Hello.", 100.0, 101.0, alt) is None
