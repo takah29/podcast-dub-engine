@@ -2,6 +2,7 @@
 # pitch は声の高さの中央値(Hz)。話者に自動で割り当てるときに使う。
 text: へえ、そうなんですか！いや、それは知らなかったなあ。でも、言われてみると、確かにそうかもしれないですね。この前も、ちょうど友達と、そんな話をしていたんですよ。
 voices:
-  soft-male-1: {pitch: 129, about: 落ち着いた柔らかい男性の声}
-  soft-male-2: {pitch: 159, about: 少し高めの柔らかい男性の声}
-  soft-female-1: {pitch: 196, about: 低めで落ち着いた柔らかい女性の声}
+  soft-male-1: {pitch: 127, about: 落ち着いた柔らかい男性の声}
+  soft-male-2: {pitch: 160, about: 少し高めの柔らかい男性の声}
+  soft-male-3: {pitch: 182, about: 明るく柔らかい、高めの男性の声}
+  soft-female-1: {pitch: 222, about: 低めで落ち着いた柔らかい女性の声}

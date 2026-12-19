@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from itertools import pairwise
 
 from ..schemas import DiarSegment, Turn, Word
 
@@ -208,7 +209,7 @@ def join_split_ends(turns: list[Turn], max_words: int = 2, max_gap: float = 1.0)
     句読点なしで途切れた発話の直後に、ごく短い発話が続く場合だけを対象にする。空にした発話の id を返す。
     """
     moved: set[str] = set()
-    for a, b in zip(turns, turns[1:], strict=False):
+    for a, b in pairwise(turns):
         if (
             a.text
             and a.text.rstrip()[-1:].isalnum()
