@@ -1,8 +1,36 @@
-"""日本語の訳文を、読み上げ単位に分ける。"""
+"""日本語の訳文を、読み上げ用の表記に直し、読み上げ単位に分ける。"""
 
 from __future__ import annotations
 
 import re
+
+_LETTERS = dict(
+    zip(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "エー ビー シー ディー イー エフ ジー エイチ アイ ジェー ケー エル エム エヌ オー ピー キュー "
+        "アール エス ティー ユー ブイ ダブリュー エックス ワイ ゼット".split(),
+        strict=True,
+    )
+)
+
+
+def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
+    """翻訳専用モデルの訳を、読み上げ用の表記にする(英字・通貨・記号を読みに直す)。"""
+    for k in sorted(terms or {}, key=len, reverse=True):
+        # 前後が英数字のときは、別の語の一部なので触らない
+        text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(k)}(?![A-Za-z0-9])", terms[k], text)
+    num = r"(\d[\d,.]*\d|\d)((?:[万億兆]|\s?(?:million|billion))?)"
+    for sign, unit in (("$", "ドル"), ("£", "ポンド"), ("€", "ユーロ")):
+        text = re.sub(re.escape(sign) + num, rf"\1\2{unit}", text)
+    text = re.sub(r"(?<=\d)\s?[%%]", "パーセント", text)
+    text = re.sub(r"[((][^()()]*[))]", "", text)
+    # 大文字だけの略語は、1文字ずつ読む。複数形や所有格の s は落とす
+    return re.sub(
+        r"(?<![A-Za-z])([A-Z]{2,5})(?:'?s)?(?![A-Za-z])",
+        lambda m: "".join(_LETTERS[c] for c in m.group(1)),
+        text,
+    )
+
 
 _SENT = re.compile(r".+?(?:[。!?!?…]+[」』)]*|$)", re.DOTALL)
 

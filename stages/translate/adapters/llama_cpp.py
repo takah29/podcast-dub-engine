@@ -47,6 +47,48 @@ def install(log) -> Path:
     return next(root.rglob("llama-server"))
 
 
+class LlamaServer:
+    """llama-server を1つ起動して、使い終わったら止める。"""
+
+    def __init__(self, ctx: StageContext, repo: str, file: str, ctx_size: int, extra=()) -> None:
+        server = install(ctx.log)
+        model = hf_hub_download(repo, file)
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        libs = {str(p.parent) for p in server.parent.parent.rglob("*.so*")}
+        env = {**os.environ, "LD_LIBRARY_PATH": os.pathsep.join(sorted(libs))}
+        cmd = [str(server), "-m", model, "--host", "127.0.0.1", "--port", str(port)]
+        cmd += ["-c", str(ctx_size), "--parallel", "1", "--jinja", *(str(a) for a in extra)]
+        self.log_file = ctx.path("logs", "llama-server.log").open("a")
+        self.proc = subprocess.Popen(cmd, env=env, stdout=self.log_file, stderr=subprocess.STDOUT)
+        self.url = f"http://127.0.0.1:{port}"
+        self.name = f"{repo}/{file} (llama.cpp {BUILD})"
+        try:
+            self._wait()
+        except BaseException:
+            self.stop()
+            raise
+
+    def _wait(self) -> None:
+        for _ in range(600):
+            if self.proc.poll() is not None:
+                raise RuntimeError("llama-server が起動しません(logs/llama-server.log を参照)")
+            try:
+                with urllib.request.urlopen(f"{self.url}/health", timeout=2) as r:
+                    if r.status == 200:
+                        return
+            except OSError:
+                time.sleep(1)
+        raise RuntimeError("llama-server の準備が終わりません")
+
+    def stop(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            self.proc.wait(timeout=60)
+        self.log_file.close()
+
+
 class AdapterImpl(OpenAICompat):
     DEFAULTS = {
         **{k: v for k, v in OpenAICompat.DEFAULTS.items() if k not in ("base_url", "model")},
@@ -55,37 +97,16 @@ class AdapterImpl(OpenAICompat):
         "ctx_size": 49152,
         "extra_args": [],
     }
+    server: LlamaServer | None = None
 
     def start(self, ctx: StageContext) -> str:
-        server = install(ctx.log)
-        model = hf_hub_download(self.p["repo"], self.p["file"])
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-        libs = {str(p.parent) for p in server.parent.parent.rglob("*.so*")}
-        env = {**os.environ, "LD_LIBRARY_PATH": os.pathsep.join(sorted(libs))}
-        cmd = [str(server), "-m", model, "--host", "127.0.0.1", "--port", str(port)]
-        cmd += ["-c", str(self.p["ctx_size"]), "--parallel", "1", "--jinja"]
-        cmd += [str(a) for a in self.p["extra_args"]]
-        self.log_file = ctx.path("logs", "llama-server.log").open("w")
-        self.proc = subprocess.Popen(cmd, env=env, stdout=self.log_file, stderr=subprocess.STDOUT)
-        self.p["model"] = self.p["file"]
-        for _ in range(600):
-            if self.proc.poll() is not None:
-                raise RuntimeError("llama-server が起動しません(logs/llama-server.log を参照)")
-            try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as r:
-                    if r.status == 200:
-                        break
-            except OSError:
-                time.sleep(1)
-        else:
-            raise RuntimeError("llama-server の準備が終わりません")
-        self._connect(f"http://127.0.0.1:{port}/v1")
-        return f"{self.p['repo']}/{self.p['file']} (llama.cpp {BUILD})"
+        p = self.p
+        self.server = LlamaServer(ctx, p["repo"], p["file"], p["ctx_size"], p["extra_args"])
+        self.p["model"] = p["file"]
+        self._connect(f"{self.server.url}/v1")
+        return self.server.name
 
     def stop(self) -> None:
-        if getattr(self, "proc", None):
-            self.proc.terminate()
-            self.proc.wait(timeout=60)
-            self.log_file.close()
+        if self.server:
+            self.server.stop()
+            self.server = None

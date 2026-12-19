@@ -44,11 +44,7 @@ class TranslateAdapter(Adapter):
             ads = self._cut_ads(todo)
             todo = [t for t in todo if t.text]
             speakers, terms = self._brief(todo)
-            brief = self._brief_text(speakers, terms)
-            done: dict[str, TranslationItem] = {}
-            for window in self._windows(todo):
-                self._translate(window, todo, done, brief)
-                ctx.log(f"{len(done)}/{len(todo)} 発話")
+            done = self.translate_all(todo, speakers, terms)
         finally:
             self.stop()
         items = [
@@ -58,6 +54,7 @@ class TranslateAdapter(Adapter):
             )
             for t in turns
         ]
+        model = self.model_name(model)
         Translation(model=model, speakers=speakers, items=items).save(ctx.path("translation.json"))
         ctx.result.models = [model]
         ctx.result.metrics = {
@@ -68,6 +65,24 @@ class TranslateAdapter(Adapter):
             "ads": ads,
             "repairs": self.repairs,
         }
+
+    def model_name(self, started: str) -> str:
+        return started
+
+    def translate_all(
+        self,
+        todo: list[Turn],
+        speakers: list[SpeakerStyle],
+        terms: dict[str, str],
+        drafts: dict[str, str] | None = None,
+    ) -> dict[str, TranslationItem]:
+        """全発話を訳す。`drafts` があれば、それを下訳として話し言葉に整える。"""
+        brief = self._brief_text(speakers, terms)
+        done: dict[str, TranslationItem] = {}
+        for window in self._windows(todo):
+            self._translate(window, todo, done, brief, drafts or {})
+            self.ctx.log(f"{len(done)}/{len(todo)} 発話")
+        return done
 
     def _info(self) -> str:
         m = self.ctx.meta
@@ -152,7 +167,7 @@ class TranslateAdapter(Adapter):
                 out.append([t])
         return out
 
-    def _translate(self, window, turns, done, brief) -> None:
+    def _translate(self, window, turns, done, brief, drafts) -> None:
         a = turns.index(window[0])
         before = turns[max(0, a - self.p["context_turns"]) : a]
         after = turns[a + len(window) :][: self.p["lookahead_turns"]]
@@ -166,7 +181,12 @@ class TranslateAdapter(Adapter):
             brief=brief,
             context="\n".join(ctx_lines) or "(ここが冒頭)",
             lookahead="\n".join(f"{t.speaker}: {t.text}" for t in after) or "(ここで終わり)",
-            targets="\n".join(f"[{t.id}] {t.speaker}: {t.text}" for t in window),
+            targets="\n".join(
+                f"[{t.id}] {t.speaker}: {t.text}"
+                + (f"\n  下訳: {drafts[t.id]}" if t.id in drafts else "")
+                for t in window
+            ),
+            draft_rule=P.DRAFT_RULE if drafts else "",
         )
 
         def check(d: dict) -> str | None:
