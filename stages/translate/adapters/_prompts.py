@@ -151,6 +151,23 @@ REVIEW_USER = """{brief}
 直すときは、問題の所だけを変え、ほかの部分と口調はそのまま残します。英字・笑い声・擬音・かっこは書きません。
 problem には「原文の語句 → 訳の何が違うか」を短く書く"""
 
+SHORT_SYSTEM = """あなたは、英語の会話の流れを正確に読み取る翻訳者です。"""
+
+SHORT_USER = """{brief}
+
+会話の一部です。→ の付いた短い発話の訳が、会話の流れに合っているかを確かめてください。
+
+{talk}
+
+短い発話は、それだけを見ると意味を取り違えやすいものです。次の順に考えてください。
+1. 誰の、どの発言を受けているか(質問への答え、相手の言葉の繰り返し、感想、冗談など)
+2. 省かれている主語と動詞を補うと、どういう意味か
+3. 今の訳を日本語だけで読んだとき、その意味に聞こえるか
+
+聞こえるなら ok を true にし、ja には今の訳をそのまま書きます。違う意味に聞こえるときだけ ok を false にし、
+ja に、その意味がひと言で伝わる自然な話し言葉を書きます。why には、1と2の答えを先に書きます。
+ja は音声にするので、かっこ書きや、全体を「」で囲むことはしません。"""
+
 JUDGE_SYSTEM = """あなたは、英語の原文と日本語の吹き替え台本を照合する審査員です。"""
 
 JUDGE_USER = """{brief}
@@ -220,6 +237,10 @@ def fix_schema(ids: list[str]) -> dict:
 
 def review_schema(ids: list[str]) -> dict:
     return obj(fixes=arr(obj(id={"type": "string", "enum": ids}, problem=STR, ja=STR)))
+
+
+def short_schema() -> dict:
+    return obj(why={"type": "string"}, ok={"type": "boolean"}, ja={"type": "string"})
 
 
 def judge_schema(ids: list[str]) -> dict:

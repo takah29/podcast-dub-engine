@@ -30,6 +30,7 @@ COMMON_DEFAULTS = {
     "retries": 2,
     # 別の ASR の asr.json。食い違う発話では両方を見せて、LLM に正しい方を判断させる
     "alt_asr": None,
+    "short_words": 7,  # 見直しで、この語数以下の発話は、前後の会話と合っているかを1つずつ確かめる
     "review_passes": 2,  # 見直しで問題を探す回数。1回では見逃しがあるので、乱数を変えて繰り返す
     "review": True,  # 訳し終えてから原文と突き合わせ、意味のずれた訳だけを直す
     "fix_source": False,  # 訳す前に、英語の認識誤りを LLM に直させる
@@ -315,7 +316,8 @@ class TranslateAdapter(Adapter):
         校閲は、正しい訳を間違いに変えることもある。直した案を元の訳と並べて別に審査させ、
         並べる順を入れ替えても案の方が良いと判断されたものだけを採用する。
         """
-        tries = [self._find_fixes(turns, done, brief, n) for n in range(self.p["review_passes"])]
+        tries = [self._short_fixes(turns, done, brief)]
+        tries += [self._find_fixes(turns, done, brief, n) for n in range(self.p["review_passes"])]
         self.thinking = True  # 審査だけは考えさせる(探す方まで考えさせると、終わらないことがある)
         try:
             fixed: set[str] = set()
@@ -337,6 +339,46 @@ class TranslateAdapter(Adapter):
         finally:
             self.thinking = False
         self.reviewed = len(fixed)
+
+    def _short_fixes(self, turns, done, brief) -> dict[str, tuple[str, str]]:
+        """ごく短い発話(Gonna try. など)の取り違えを、前後の会話から見つけて直した案。
+
+        まとめて見直すと、短い発話の間違いは見落とされる。1つずつ確かめ、怪しいものだけを考えさせて直す。
+        """
+        plans: dict[str, tuple[str, str]] = {}
+        shown = [t for t in turns if not done[t.id].skip]
+        for i, t in enumerate(shown):
+            if len(t.text.split()) > self.p["short_words"]:
+                continue
+            talk = "\n".join(
+                f"{'→ ' if x is t else ''}{x.speaker}\n  原文: {x.text}\n  訳: {done[x.id].ja}"
+                for x in shown[max(0, i - 4) : i + 3]
+            )
+            user = P.SHORT_USER.format(brief=brief, talk=talk)
+            old = done[t.id].ja
+            quick = [self._ask_short(user, old, seed) for seed in (0, 1)]
+            if not any(quick):
+                continue
+            self.thinking = True
+            try:
+                ja = self._ask_short(user, old, 0)
+            finally:
+                self.thinking = False
+            if ja is None:  # 考えがまとまらなかった。考える前の案を審査に回す
+                ja = quick[0] or quick[1]
+            if ja:
+                plans[t.id] = (f"{t.text} → {ja}", ja)
+        return plans
+
+    def _ask_short(self, user: str, old: str, seed: int) -> str | None:
+        """短い発話を直した案。今の訳で良ければ空、答えが壊れていれば None。"""
+        try:
+            r = json.loads(self.ask(P.SHORT_SYSTEM, user, P.short_schema(), seed=seed))
+            ja = re.sub(r"[(（][^)）]*[)）]", "", r["ja"]).strip()
+        except (ValueError, KeyError):
+            return None
+        ja = unify_names(finish(spoken_form(ja)), self.names)
+        return "" if r["ok"] or ja == old or re.search(r"[A-Za-z]{2,}", ja) else ja
 
     def _judge(self, turns, done, plans: dict[str, tuple[str, str]], brief: str) -> set[str]:
         """元の訳と直した案を比べ、どちらの順に並べても案が選ばれた発話の id を返す。"""
