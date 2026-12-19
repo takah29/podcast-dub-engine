@@ -1,9 +1,10 @@
 import pytest
 from dub_core.schemas import DiarSegment, Span, Word
 from dub_core.stagelib.asrfix import plausible_fix
-from dub_core.stagelib.cer import cer, edit_distance, normalize_reading
+from dub_core.stagelib.cer import cer, cer_with_wildcards, edit_distance, normalize_reading
 from dub_core.stagelib.chunking import speech_chunks
 from dub_core.stagelib.jatext import finish, kanji_numbers, split_sentences, spoken_form
+from dub_core.stagelib.tempo import medians, tempo
 from dub_core.stagelib.timeline import Clip, Gaps, layout, utterance_spans
 from dub_core.stagelib.turns import TurnParams, assign_speakers, build_turns, other_hearing
 
@@ -110,6 +111,21 @@ def test_cer_known_values():
     assert edit_distance("kitten", "sitting") == 3
     assert cer("あいうえお", "あいうえ") == pytest.approx(0.2)
     assert cer("", "") == 0 and cer("", "あ") == 1
+
+
+def test_cer_accepts_names_heard_as_english():
+    # 「インディケーターです」→ "Indicator です" は正しい。余分な語や読み違いは数える
+    assert cer_with_wildcards("インディケータデス", ["", "デス"], [9]) == 0
+    assert cer_with_wildcards("インディケータデス", ["", "マス"], [9]) == pytest.approx(1 / 9)
+    assert cer_with_wildcards("デス", ["", "デス"], [9]) > 0.5
+
+
+def test_tempo_changes_only_outliers():
+    usual = medians([("A", r) for r in (7, 8, 8, 8, 9)] + [("B", None)])
+    assert usual == {"A": 8, "B": 8}
+    assert tempo(8.8, 8, 0.13) == 1.0 and tempo(None, 8, 0.13) == 1.0
+    assert tempo(16, 8, 0.13) == pytest.approx(1 / 1.4, abs=0.001)
+    assert 6 * tempo(6, 8, 0.13) == pytest.approx(8 * 0.87, abs=0.01)
 
 
 def test_reading_normalization_absorbs_long_vowels():

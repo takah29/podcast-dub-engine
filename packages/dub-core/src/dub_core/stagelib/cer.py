@@ -74,5 +74,46 @@ def missing_numbers(ref_text: str, hyp_text: str) -> list[str]:
     ]
 
 
+_ENGLISH = re.compile(r"[A-Za-z][A-Za-z.'’]*(?:\s+[A-Za-z][A-Za-z.'’]*)*")
+
+
+def cer_with_wildcards(ref: str, parts: list[str], lengths: list[int]) -> float:
+    """parts の間に、英語で書き取られた部分(英字 lengths[i] 字)がある聞き取り結果の CER。
+
+    英語の部分は、字数に見合う長さ(英字の 0.4〜2 倍)の読みと一致したとみなす。
+    """
+    n = len(ref)
+    row = list(range(n + 1))
+    for k, part in enumerate(parts):
+        if k:
+            lo, hi = max(1, round(lengths[k - 1] * 0.4)), lengths[k - 1] * 2
+            # 見合わない長さの分は、誤りとして数える
+            row = [
+                min(row[i] + max(lo - (j - i), (j - i) - hi, 0) for i in range(j + 1))
+                for j in range(n + 1)
+            ]
+        for c in part:
+            cur = [row[0] + 1]
+            for j, r in enumerate(ref, 1):
+                cur.append(min(row[j] + 1, cur[-1] + 1, row[j - 1] + (r != c)))
+            row = cur
+    return row[-1] / n if n else 0.0
+
+
 def reading_cer(ref_text: str, hyp_text: str) -> float:
-    return cer(reading(ref_text), reading(hyp_text))
+    """読みで比べた CER。カタカナの名前が英語で書き取られても、誤りにしない。"""
+    hyp = unicodedata.normalize("NFKC", hyp_text)
+    found = [
+        m
+        for m in _ENGLISH.finditer(hyp)
+        if re.search("[a-z]", m.group()) and len(m.group()) > 2  # NPR などは読みで比べられる
+    ]
+    if not found or not re.search("[ァ-ヴ]{2}", ref_text):
+        return cer(reading(ref_text), reading(hyp_text))
+    ends = [0, *(m.end() for m in found)]
+    starts = [*(m.start() for m in found), len(hyp)]
+    parts = [
+        reading(hyp[a:b]) if hyp[a:b].strip() else "" for a, b in zip(ends, starts, strict=True)
+    ]
+    letters = [sum(c.isalpha() for c in m.group()) for m in found]
+    return cer_with_wildcards(reading(ref_text), parts, letters)

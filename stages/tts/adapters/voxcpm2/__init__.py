@@ -7,7 +7,7 @@ import torch
 from dub_core.stage_api import StageContext
 from voxcpm import VoxCPM
 
-from .._common import COMMON_DEFAULTS, DESIGN_TEXT, Job, TtsAdapter
+from .._common import COMMON_DEFAULTS, DESIGN_TEXT, Job, TtsAdapter, max_seconds
 
 
 class AdapterImpl(TtsAdapter):
@@ -24,6 +24,8 @@ class AdapterImpl(TtsAdapter):
 
     def load(self, ctx: StageContext) -> str:
         self.model = VoxCPM.from_pretrained(self.p["model"], load_denoiser=False)
+        tts = self.model.tts_model
+        self.tokens_per_second = tts.sample_rate / (tts.patch_size * tts._decode_chunk_size)
         return self.p["model"]
 
     def design(self, description: str) -> tuple[np.ndarray, int]:
@@ -44,6 +46,8 @@ class AdapterImpl(TtsAdapter):
         x = self.model.generate(
             text=f"({style}){job.text}" if style else job.text,
             reference_wav_path=str(ref_wav),
+            # 止まらなくなると、言葉にならない声を 30 秒ほど出し続けることがある
+            max_len=int(max_seconds(job.text) * self.tokens_per_second),
             cfg_value=self.p["cfg_value"],
             inference_timesteps=self.p["timesteps"],
             **kw,

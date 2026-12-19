@@ -28,6 +28,7 @@ class AdapterImpl(Adapter):
         "sample_rate": 44100,
         "lufs": -16.0,
         "bitrate": "160k",
+        "speed": 1.0,  # 全体の話す速さ(1.1 なら 1 割速い)。声の高さは変わらない
     }
 
     def run(self, ctx: StageContext) -> None:
@@ -42,8 +43,7 @@ class AdapterImpl(Adapter):
 
         audio = {}
         for s in segs:
-            x, r = sf.read(ctx.path(s.path), dtype="float32", always_2d=True)
-            audio[s.path] = soxr.resample(x.mean(1), r, sr) if r != sr else x.mean(1)
+            audio[s.path] = self._read(ctx.path(s.path), sr, s.tempo * self.p["speed"])
         # 話者ごとの音量差をなくす(文ごとの強弱は残す)
         for spk in {speaker[s.utt_id] for s in segs}:
             paths = [s.path for s in segs if speaker[s.utt_id] == spk]
@@ -99,6 +99,15 @@ class AdapterImpl(Adapter):
         ).save(ctx.path("transcript.json"))
         ctx.log(f"日本語音声 {dur:.0f} 秒")
         ctx.result.metrics = {"duration": dur}
+
+    def _read(self, path, sr: int, speed: float) -> np.ndarray:
+        if abs(speed - 1) < 0.01:
+            x, r = sf.read(path, dtype="float32", always_2d=True)
+            return soxr.resample(x.mean(1), r, sr) if r != sr else x.mean(1)
+        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-af", f"atempo={speed:.3f}"]
+        cmd += ["-f", "f32le", "-ac", "1", "-ar", str(sr), "-"]
+        raw = subprocess.run(cmd, capture_output=True, check=True).stdout
+        return np.frombuffer(raw, dtype=np.float32)
 
     def _jingles(self, ctx, turns, sr) -> tuple[np.ndarray, np.ndarray]:
         empty = np.zeros(0, dtype=np.float32)

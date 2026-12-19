@@ -169,6 +169,7 @@ class TtsSegment(Part):
     duration: float
     cer: float | None = None
     heard: str = ""
+    tempo: float = Field(1.0, description="組み立てるときに速める倍率(声の高さは変えない)")
     attempts: int = 1
     status: Literal["ok", "failed", "fallback"] = "ok"
 
