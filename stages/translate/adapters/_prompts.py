@@ -151,6 +151,27 @@ REVIEW_USER = """{brief}
 直すときは、問題の所だけを変え、ほかの部分と口調はそのまま残します。英字・笑い声・擬音・かっこは書きません。
 problem には「原文の語句 → 訳の何が違うか」を短く書く"""
 
+PAIR_SYSTEM = """あなたは、英語の原文と日本語の吹き替え台本を、語句ごとに照合する校閲者です。"""
+
+PAIR_USER = """{brief}
+
+# 直前の発話
+{context}
+
+# 照合する発話
+{speaker}
+  原文: {en}
+  訳: {ja}
+
+原文を、意味のまとまり(節や、並べて挙げられた項目)ごとに区切り、順に pairs に書いてください。
+- en: 原文の語句(短く書き写す。言いよどみは省く)
+- ja: 訳の中で、それに当たる部分の書き写し。訳に無ければ空にする
+- diff: 意味の違い。誰が・何を・肯定か否定か・何と何の組か・原因と結果・時期を比べ、違いがあれば短く書く。同じなら空にする
+訳し方の好み、言いよどみの省略、自然に聞かせるための補いは、違いに数えません。
+
+そのあと、聞き手に誤った内容が伝わる違いがあれば、そこだけを直した訳の全文を fixed に書きます。
+無ければ fixed は空にします。英字・かっこは書きません。"""
+
 SHORT_SYSTEM = """あなたは、英語の会話の流れを正確に読み取る翻訳者です。"""
 
 SHORT_USER = """{brief}
@@ -241,6 +262,10 @@ def review_schema(ids: list[str]) -> dict:
 
 def short_schema() -> dict:
     return obj(why={"type": "string"}, ok={"type": "boolean"}, ja={"type": "string"})
+
+
+def pair_schema() -> dict:
+    return obj(pairs=arr(obj(en=STR, ja=STR, diff=STR)), fixed=STR)
 
 
 def judge_schema(ids: list[str]) -> dict:

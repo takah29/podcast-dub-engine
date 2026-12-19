@@ -13,6 +13,7 @@ from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.asrfix import plausible_fix
 from dub_core.stagelib.jatext import (
     finish,
+    lost_names,
     lost_numbers,
     new_doubling,
     spoken_form,
@@ -316,7 +317,7 @@ class TranslateAdapter(Adapter):
         校閲は、正しい訳を間違いに変えることもある。直した案を元の訳と並べて別に審査させ、
         並べる順を入れ替えても案の方が良いと判断されたものだけを採用する。
         """
-        tries = [self._short_fixes(turns, done, brief)]
+        tries = [self._short_fixes(turns, done, brief), self._pair_fixes(turns, done, brief)]
         tries += [self._find_fixes(turns, done, brief, n) for n in range(self.p["review_passes"])]
         self.thinking = True  # 審査だけは考えさせる(探す方まで考えさせると、終わらないことがある)
         try:
@@ -370,6 +371,35 @@ class TranslateAdapter(Adapter):
                 plans[t.id] = (f"{t.text} → {ja}", ja)
         return plans
 
+    def _pair_fixes(self, turns, done, brief) -> dict[str, tuple[str, str]]:
+        """原文の語句と訳を1つずつ対応させて見つけた、意味の違いを直した案。
+
+        長い発話をまとめて見直すと、並べて挙げた物の組み違いや、論理の逆転が見落とされる。
+        """
+        plans: dict[str, tuple[str, str]] = {}
+        shown = [t for t in turns if not done[t.id].skip]
+        for i, t in enumerate(shown):
+            if len(t.text.split()) <= self.p["short_words"]:
+                continue
+            before = shown[max(0, i - 2) : i]
+            user = P.PAIR_USER.format(
+                brief=brief,
+                context="\n".join(f"{x.speaker}: {done[x.id].ja}" for x in before)
+                or "(ここが冒頭)",
+                speaker=t.speaker,
+                en=t.text,
+                ja=done[t.id].ja,
+            )
+            try:
+                r = json.loads(self.ask(P.PAIR_SYSTEM, user, P.pair_schema(), seed=0))
+                diffs = [f"{p['en']} → {p['diff']}" for p in r["pairs"] if p["diff"].strip()]
+                ja = unify_names(finish(spoken_form(r["fixed"].strip())), self.names)
+            except (ValueError, KeyError):
+                continue
+            if diffs and ja and ja != done[t.id].ja and not re.search(r"[A-Za-z]{2,}", ja):
+                plans[t.id] = (" / ".join(diffs), ja)
+        return plans
+
     def _ask_short(self, user: str, old: str, seed: int) -> str | None:
         """短い発話を直した案。今の訳で良ければ空、答えが壊れていれば None。"""
         try:
@@ -386,7 +416,9 @@ class TranslateAdapter(Adapter):
         good = {
             k
             for k, (_, ja) in plans.items()
-            if numbers[k] <= set(re.findall(r"\d+", ja)) and not new_doubling(done[k].ja, ja)
+            if numbers[k] <= set(re.findall(r"\d+", ja))
+            and not new_doubling(done[k].ja, ja)
+            and not lost_names(done[k].ja, ja)
         }
         pos = {t.id: i for i, t in enumerate(turns)}
         for k in sorted(good):

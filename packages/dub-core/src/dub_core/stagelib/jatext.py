@@ -139,6 +139,13 @@ def new_doubling(old: str, new: str) -> str:
     return next((c * 2 for c in found if c not in "えまおいこと" and c * 2 not in old), "")
 
 
+def lost_names(old: str, new: str) -> set[str]:
+    """直した訳から消えた人名(カタカナの・つなぎ)。認識の誤りに合わせて、正しい名前を壊すことがある。"""
+    return set(re.findall(r"[ァ-ヶー]+(?:・[ァ-ヶー]+)+", old)) - set(
+        re.findall(r"[ァ-ヶー]+(?:・[ァ-ヶー]+)+", new)
+    )
+
+
 def unify_names(text: str, names: list[str], similar: float = 0.85) -> str:
     """「メーガン・ハッカーティ」のような表記の揺れを、決めた名前(メガン・ハッカーティ)にそろえる。"""
     for run in set(re.findall(r"[ァ-ヶー]+(?:・[ァ-ヶー]+)+", text)):

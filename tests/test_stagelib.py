@@ -6,6 +6,7 @@ from dub_core.stagelib.chunking import speech_chunks
 from dub_core.stagelib.jatext import (
     finish,
     kanji_numbers,
+    lost_names,
     lost_numbers,
     new_doubling,
     split_sentences,
@@ -343,3 +344,9 @@ def test_new_doubling():
     assert new_doubling("これがうまくいくんです", "これがうまくくいったんです") == "くく"
     assert not new_doubling("話を締めくくる", "お話を締めくくる")
     assert not new_doubling("はい", "ええ、そのままここに")
+
+
+def test_lost_names():
+    old = "編集はカーラ・トンヴァネルです"
+    assert lost_names(old, "編集はキンキン・トンヴァネルです") == {"カーラ・トンヴァネル"}
+    assert not lost_names(old, "エディターはカーラ・トンヴァネルでした")
