@@ -148,6 +148,23 @@ REVIEW_USER = """{brief}
 直すときは、問題の所だけを変え、ほかの部分と口調はそのまま残します。英字・笑い声・擬音・かっこは書きません。
 problem には「原文の語句 → 訳の何が違うか」を短く書く"""
 
+JUDGE_SYSTEM = """あなたは、英語の原文と日本語の吹き替え台本を照合する審査員です。"""
+
+JUDGE_USER = """{brief}
+
+同じ発話の2つの訳 A と B を比べます。原文の内容をより正しく伝えるのはどちらですか。
+
+{targets}
+
+確かめること:
+- 誰が何をするのか(I と you の取り違えなど)、否定、数字、順序、時期が原文どおりか
+- 原文の内容(数字、作品名の「パート3」のような番号、呼びかけ、冗談の落ち)が抜けていないか
+- 原文に無いことが足されていないか
+- 日本語として意味が通り、耳で聞いて分かるか。擬音(ピーピーなど)や直訳の不自然な言い回しは減点する
+
+発話ごとに、why に違いを短く書き、better に A・B・same のどれかを書いて、JSON で出力してください。
+言い回しが違うだけで、内容の正しさに差が無ければ same にします。"""
+
 ADS_SYSTEM = (
     """あなたは、ポッドキャストの編集者です。台本から、本編ではない宣伝の文を見つけます。"""
 )
@@ -200,6 +217,11 @@ def fix_schema(ids: list[str]) -> dict:
 
 def review_schema(ids: list[str]) -> dict:
     return obj(fixes=arr(obj(id={"type": "string", "enum": ids}, problem=STR, ja=STR)))
+
+
+def judge_schema(ids: list[str]) -> dict:
+    better = {"type": "string", "enum": ["A", "B", "same"]}
+    return obj(items=arr(obj(id={"type": "string", "enum": ids}, why=STR, better=better)))
 
 
 def translate_schema(ids: list[str]) -> dict:

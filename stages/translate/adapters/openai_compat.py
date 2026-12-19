@@ -34,12 +34,15 @@ class AdapterImpl(TranslateAdapter):
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
             temperature=self.p["temperature"],
             top_p=self.p["top_p"],
-            max_tokens=self.p["max_tokens"],
+            # 考えさせると終わらないことがあるので、審査では短めに打ち切る
+            max_tokens=min(self.p["max_tokens"], 3000) if self.thinking else self.p["max_tokens"],
             seed=seed,
             response_format={
                 "type": "json_schema",
                 "json_schema": {"name": "out", "strict": True, "schema": schema},
             },
-            extra_body={"chat_template_kwargs": {"enable_thinking": self.p["thinking"]}},
+            extra_body={
+                "chat_template_kwargs": {"enable_thinking": self.thinking or self.p["thinking"]}
+            },
         )
         return r.choices[0].message.content or ""
