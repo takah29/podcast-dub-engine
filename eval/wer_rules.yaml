@@ -1,4 +1,4 @@
 # WER の正規化規則(Whisper の English normalizer の後に適用)
 fillers: [er, erm, ah, eh, uh, um, hmm, mm, mhm, huh]
 # 無くても誤りにしない語句(脱落・挿入を数えない)
-optional: ["you know", "like", "i mean", "sort of", "kind of", "well", "so", "yeah", "right", "okay"]
+optional: ["you know", "like", "i mean", "sort of", "kind of", "well", "so", "yeah", "right", "okay", "ok"]

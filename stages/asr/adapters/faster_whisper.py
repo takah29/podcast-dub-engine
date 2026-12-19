@@ -21,7 +21,7 @@ def _preload_cuda() -> None:
 
 
 class AdapterImpl(ChunkedAsr):
-    DEFAULTS = {"model": "large-v3", "compute_type": "float16", "beam_size": 5}
+    DEFAULTS = {"model": "large-v3", "compute_type": "float16", "beam_size": 5, "use_context": True}
 
     def load(self, ctx: StageContext) -> str:
         _preload_cuda()
@@ -34,6 +34,8 @@ class AdapterImpl(ChunkedAsr):
         # 番組情報を渡すと固有名詞の綴りが安定する
         self.prompt = (
             " ".join(x for x in (m.show, m.title, (m.show_notes or "")[:400]) if x) or None
+            if self.p["use_context"]
+            else None
         )
         return f"faster-whisper {self.p['model']}"
 

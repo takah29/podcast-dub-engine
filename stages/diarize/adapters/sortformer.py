@@ -1,4 +1,4 @@
-"""NVIDIA Streaming Sortformer(最大4話者)。"""
+"""NVIDIA Sortformer 系(Streaming Sortformer は最大4話者、Nemotron 3 Diarization は8話者)。"""
 
 import torch
 from dub_core.schemas import DiarSegment
@@ -17,6 +17,7 @@ class AdapterImpl(DiarizeAdapter):
         "right_context": 40,
         "fifo_len": 40,
         "update_period": 300,
+        "cache_len": None,  # None ならモデルの既定値
     }
 
     def diarize(self, ctx: StageContext) -> tuple[str, list[DiarSegment]]:
@@ -26,6 +27,8 @@ class AdapterImpl(DiarizeAdapter):
         sm.chunk_right_context = self.p["right_context"]
         sm.fifo_len = self.p["fifo_len"]
         sm.spkcache_update_period = self.p["update_period"]
+        if self.p["cache_len"]:
+            sm.spkcache_len = self.p["cache_len"]
         with torch.inference_mode():
             out = model.diarize(audio=[str(ctx.path("audio_16k.wav"))], batch_size=1)[0]
         segs = []
