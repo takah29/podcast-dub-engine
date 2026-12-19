@@ -1,7 +1,7 @@
 """翻訳の候補を評価する。上流(ASR と話者分離)は固定し、公式の文字起こしを基準に採点する。
 
 cd eval && uv run python eval_translate.py run [候補 …] [@回 …]
-cd eval && uv run python eval_translate.py judge    # 判定 LLM(GPU)と品質推定
+cd eval && uv run python eval_translate.py judge [候補 …]    # 判定 LLM(GPU)と品質推定
 """
 
 from __future__ import annotations
@@ -77,9 +77,9 @@ def load_items() -> dict[str, dict]:
     return out
 
 
-def judge() -> None:
+def judge(only: list[str]) -> None:
     data, rng = load_items(), random.Random(0)
-    names = sorted({n for d in data.values() for n in d["ja"]})
+    names = sorted({n for d in data.values() for n in d["ja"] if not only or n in only})
     scenes, scored, qe = [], [], {n: [] for n in names}
     for d in data.values():
         # 公式の文字起こしに無い発話(広告など)と、広告を省いた発話は採点しない
@@ -118,12 +118,17 @@ def judge() -> None:
     with JudgeLLM(cache=RUNS / "translate_judge.jsonl") as llm:
         rows = [judge_item(s, c, o, llm.ask, rng) for s, c, o in scored]
         result["judge"] = summarize(rows)
+        result["rows"] = [
+            {"source": s, "outputs": o, "scores": x}
+            for (s, _, o), x in zip(scored, rows, strict=True)
+        ]
         result["natural"] = tournament(scenes, llm.ask, rng)
     result["model"] = llm.name
     (RUNS / "translate_scores.json").write_text(json.dumps(result, ensure_ascii=False, indent=1))
     result["natural"].pop("reasons")
+    result.pop("rows")
     print(json.dumps(result, ensure_ascii=False, indent=1))
 
 
 if __name__ == "__main__":
-    run(sys.argv[2:]) if sys.argv[1] == "run" else judge()
+    run(sys.argv[2:]) if sys.argv[1] == "run" else judge(sys.argv[2:])
