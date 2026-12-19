@@ -11,7 +11,13 @@ import yaml
 from dub_core.schemas import Asr, SpeakerStyle, Translation, TranslationItem, Turn, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.asrfix import plausible_fix
-from dub_core.stagelib.jatext import finish, lost_numbers, spoken_form, unify_names
+from dub_core.stagelib.jatext import (
+    finish,
+    lost_numbers,
+    new_doubling,
+    spoken_form,
+    unify_names,
+)
 from dub_core.stagelib.turns import join_split_ends, other_hearing, settle_fragments
 
 from . import _prompts as P
@@ -335,7 +341,11 @@ class TranslateAdapter(Adapter):
     def _judge(self, turns, done, plans: dict[str, tuple[str, str]], brief: str) -> set[str]:
         """元の訳と直した案を比べ、どちらの順に並べても案が選ばれた発話の id を返す。"""
         numbers = {k: set(re.findall(r"\d+", done[k].ja)) for k in plans}
-        good = {k for k, (_, ja) in plans.items() if numbers[k] <= set(re.findall(r"\d+", ja))}
+        good = {
+            k
+            for k, (_, ja) in plans.items()
+            if numbers[k] <= set(re.findall(r"\d+", ja)) and not new_doubling(done[k].ja, ja)
+        }
         pos = {t.id: i for i, t in enumerate(turns)}
         for k in sorted(good):
             before = turns[max(0, pos[k] - 2) : pos[k]]

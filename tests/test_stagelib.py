@@ -7,6 +7,7 @@ from dub_core.stagelib.jatext import (
     finish,
     kanji_numbers,
     lost_numbers,
+    new_doubling,
     split_sentences,
     spoken_form,
     unify_names,
@@ -336,3 +337,9 @@ def test_unify_names():
     assert unify_names("ロバート・ヴァスクとドゥレリン・ヴァスク", names) == (
         "ロバート・ヴァスクとドゥレリン・ヴァスク"
     )
+
+
+def test_new_doubling():
+    assert new_doubling("これがうまくいくんです", "これがうまくくいったんです") == "くく"
+    assert not new_doubling("話を締めくくる", "お話を締めくくる")
+    assert not new_doubling("はい", "ええ、そのままここに")

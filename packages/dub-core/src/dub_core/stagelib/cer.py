@@ -76,11 +76,13 @@ def missing_numbers(ref_text: str, hyp_text: str) -> list[str]:
     # 「三人」のように漢字やかなで聞き取られた分だけ、読みで探す。数字が揃っているのに値が
     # 違うなら読み違い(読みで探すと、124 の中に 14 が見つかってしまう)
     heard = reading(hyp) if len(got) < len(wanted) else ""
-    return [
-        m.group()
-        for m in wanted
-        if m.group() not in got and reading(ref[m.start() : m.end() + 1]) not in (heard or " ")
-    ]
+
+    def spoken(m: re.Match) -> bool:
+        # 「1回」はイッカイだが「第1回」はダイーッカイになる。前の字を付けた読みでも探す
+        starts = (m.start(), max(0, m.start() - 1))
+        return any(reading(ref[i : m.end() + 1]) in (heard or " ") for i in starts)
+
+    return [m.group() for m in wanted if m.group() not in got and not spoken(m)]
 
 
 _ENGLISH = re.compile(r"[A-Za-z][A-Za-z.'’]*(?:\s+[A-Za-z][A-Za-z.'’]*)*")

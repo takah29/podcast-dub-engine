@@ -132,6 +132,13 @@ def _hiragana(kana: str) -> str:
     return "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in kana)
 
 
+def new_doubling(old: str, new: str) -> str:
+    """直した訳にだけある、かなの重なり(うまくくいった)。書き損じの疑いがある。"""
+    # ええ・まま・おお・いい・ここ・とと(〜することと、)は普通に出てくる
+    found = re.findall(r"([ぁ-ん])\1", new)
+    return next((c * 2 for c in found if c not in "えまおいこと" and c * 2 not in old), "")
+
+
 def unify_names(text: str, names: list[str], similar: float = 0.85) -> str:
     """「メーガン・ハッカーティ」のような表記の揺れを、決めた名前(メガン・ハッカーティ)にそろえる。"""
     for run in set(re.findall(r"[ァ-ヶー]+(?:・[ァ-ヶー]+)+", text)):

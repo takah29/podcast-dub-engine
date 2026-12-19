@@ -139,3 +139,10 @@ def test_missed_words_become_kana():
     assert kana_for_missed("三億ドルの投資", "3億ドルの投資") == "三億ドルの投資"
     assert not missing_numbers("1万8,000時間", "18,000時間")
     assert missing_numbers("1万8,000時間", "8,000時間")
+
+
+def test_ordinal_number_heard_in_kanji():
+    from dub_core.stagelib.cer import missing_numbers
+
+    assert not missing_numbers("今日はその第1回を", "今日はその第一回を")
+    assert missing_numbers("今日はその第1回を", "今日はその第二回を") == ["1"]
