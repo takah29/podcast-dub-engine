@@ -28,6 +28,7 @@ class JudgeLLM:
         """cache を渡すと応答を保存し、途中で止まっても続きから採点できる。"""
         self.cache = cache
         self.saved: dict[str, str] = {}
+        self.asked: set[str] = set()
         if cache and cache.exists():
             self.saved = dict(json.loads(x) for x in cache.read_text("utf-8").splitlines())
         self.name, self.repo, self.file, self.ctx = f"{repo}/{file}", repo, file, ctx
@@ -60,21 +61,26 @@ class JudgeLLM:
         self.proc.wait(timeout=60)
 
     def ask(self, prompt: str) -> str:
-        """温度 0 なので、同じ質問には保存した応答を返す。読めない応答は呼び出し側が聞き直すので、
-        同じ質問が続いたときだけ新しく聞く。"""
+        """同じ質問には保存した応答を返す。
+
+        同じ質問が続けて来るのは、応答が読めずに聞き直すとき。温度 0 では同じ応答しか返らないので、
+        聞き直しでは温度を上げる。
+        """
         key = hashlib.sha256(f"{self.name}\n{prompt}".encode()).hexdigest()
         if key in self.saved:
+            self.asked.add(key)
             return self.saved.pop(key)
-        out = self._ask(prompt)
+        out = self._ask(prompt, 0.7 if key in self.asked else 0)
+        self.asked.add(key)
         if self.cache:
             with self.cache.open("a", encoding="utf-8") as f:
                 f.write(json.dumps([key, out], ensure_ascii=False) + "\n")
         return out
 
-    def _ask(self, prompt: str) -> str:
+    def _ask(self, prompt: str, temperature: float) -> str:
         body = {
             "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0,
+            "temperature": temperature,
             "max_tokens": 1500,
             "chat_template_kwargs": {"enable_thinking": False},
         }
