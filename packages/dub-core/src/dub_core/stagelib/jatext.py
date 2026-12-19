@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from difflib import SequenceMatcher
 
 # 全角の記号は、半角と見分けがつくように文字コードで書く(\uff01 = 全角の !、\uff1f = 全角の ?)
 _END = "。!?\uff01\uff1f…"
@@ -88,8 +89,57 @@ def rare_kanji_to_kana(text: str) -> str:
     for n in pyopenjtalk.run_frontend(text):
         word, kana = n["string"], n["read"]
         if any(map(_rare, word)) and re.fullmatch("[ァ-ヶー]+", kana):
-            hira = "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in kana)
-            text = text.replace(word, hira)
+            text = text.replace(word, _hiragana(kana))
+    return text
+
+
+def kana_for_missed(text: str, heard: str) -> str:
+    """聞き取り結果に読みが出てこない漢字の語を、ひらがなにする。pyopenjtalk が要る。
+
+    漢字の読み損ない(核融合 → かくよう)は、かなで渡すと直ることが多い。
+    """
+    import pyopenjtalk
+
+    from .cer import normalize_reading, reading
+
+    got = reading(heard)
+    words = pyopenjtalk.run_frontend(text)
+    kanji = [bool(re.search("[\u4e00-\u9fff]", n["string"])) for n in words]
+    missed = [
+        k
+        and n["pos"] in ("名詞", "動詞", "形容詞")
+        and n["pos_group1"] != "数"
+        and (n["pos"] == "名詞" or len(n["read"]) > 2)  # 「言い」などは長音の扱いで食い違う
+        and normalize_reading(n["pron"].replace("’", "")) not in got
+        for n, k in zip(words, kanji, strict=True)
+    ]
+    out = []
+    for i, n in enumerate(words):
+        # 「核」+「融合」のように1字の語が隣にあれば、合わせて直す(核ゆうごう では読みにくい)
+        near = any(missed[k] for k in (i - 1, i + 1) if 0 <= k < len(words))
+        one = len(n["string"]) == 1 and n["pos"] == "名詞" and n["pos_group1"] != "数"
+        if (missed[i] or (kanji[i] and one and near)) and re.fullmatch("[ァ-ヶー]+", n["read"]):
+            out.append((n["string"], _hiragana(n["read"])))
+    at = 0
+    for word, kana in out:
+        k = text.find(word, at)
+        if k >= 0:
+            text, at = text[:k] + kana + text[k + len(word) :], k + len(kana)
+    return text
+
+
+def _hiragana(kana: str) -> str:
+    return "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in kana)
+
+
+def unify_names(text: str, names: list[str], similar: float = 0.85) -> str:
+    """「メーガン・ハッカーティ」のような表記の揺れを、決めた名前(メガン・ハッカーティ)にそろえる。"""
+    for run in set(re.findall(r"[ァ-ヶー]+(?:・[ァ-ヶー]+)+", text)):
+        for name in names:
+            near = SequenceMatcher(None, run, name, autojunk=False).ratio() >= similar
+            if run != name and run.count("・") == name.count("・") and near:
+                text = text.replace(run, name)
+                break
     return text
 
 

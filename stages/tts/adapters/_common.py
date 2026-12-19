@@ -15,7 +15,12 @@ import yaml
 from dub_core.schemas import Qc, Ref, Refs, Translation, TtsSegment, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.cer import missing_numbers, reading_cer
-from dub_core.stagelib.jatext import kanji_numbers, rare_kanji_to_kana, split_sentences
+from dub_core.stagelib.jatext import (
+    kana_for_missed,
+    kanji_numbers,
+    rare_kanji_to_kana,
+    split_sentences,
+)
 from dub_core.stagelib.pitch import median_pitch, octaves
 from dub_core.stagelib.tempo import medians, moras, rate, tempo
 
@@ -360,7 +365,7 @@ class TtsAdapter(Adapter):
             raise RuntimeError(f"{job.ref.speaker} の手本音声がありません(標準音声は未実装)")
         dst, tmp = self.ctx.path(rel), self.ctx.path("tts", "_try.wav")
         text = rare_kanji_to_kana(job.text)
-        spoken = replace(job, text=kanji_numbers(text) if self.p["kanji_numbers"] else text)
+        text = kanji_numbers(text) if self.p["kanji_numbers"] else text
         ref_path = self.ctx.path(job.ref.path)
         if ref_path not in self.pitch:
             x, sr = sf.read(ref_path, dtype="float32", always_2d=True)
@@ -369,7 +374,7 @@ class TtsAdapter(Adapter):
         size = moras(job.text)
         retries = self.p["short_retries"] if size <= 12 else self.p["max_retries"]
         for n in range(retries + 1):
-            x, sr = self.synthesize(spoken, ref_path, seed + n)
+            x, sr = self.synthesize(replace(job, text=text), ref_path, seed + n)
             x = trim_silence(x, sr)
             sf.write(tmp, x, sr)
             heard = judge.hear(x, sr)
@@ -397,6 +402,7 @@ class TtsAdapter(Adapter):
             best.attempts = n + 1
             if best.cer <= self.p["cer_target"]:
                 break
+            text = kana_for_missed(text, heard)
         tmp.unlink(missing_ok=True)
         best.status = "ok" if best.cer <= self.p["cer_threshold"] else "failed"
         return best

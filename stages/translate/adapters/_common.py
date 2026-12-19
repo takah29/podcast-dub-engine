@@ -11,7 +11,7 @@ import yaml
 from dub_core.schemas import Asr, SpeakerStyle, Translation, TranslationItem, Turn, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.asrfix import plausible_fix
-from dub_core.stagelib.jatext import finish, lost_numbers, spoken_form
+from dub_core.stagelib.jatext import finish, lost_numbers, spoken_form, unify_names
 from dub_core.stagelib.turns import join_split_ends, other_hearing, settle_fragments
 
 from . import _prompts as P
@@ -39,6 +39,7 @@ AD_BREAK = re.compile(
 
 
 class TranslateAdapter(Adapter):
+    names: list[str] = []  # 表記をそろえる名前
     thinking = False  # 考えてから答えさせる(対応するモデルだけ)。校閲のときに使う
 
     @abstractmethod
@@ -66,6 +67,7 @@ class TranslateAdapter(Adapter):
             ads = self._cut_ads(todo)
             todo = [t for t in todo if t.text]
             speakers, terms = self._brief(todo)
+            self.names = [v for v in terms.values() if "・" in v]
             self.alt = self._load_alt(todo)
             if self.p["fix_source"]:
                 self._fix_source(todo, self._brief_text(speakers, terms))
@@ -278,7 +280,7 @@ class TranslateAdapter(Adapter):
         def check(d: dict) -> str | None:
             got = [i["id"] for i in d["items"]]
             for i in d["items"]:  # 機械的に直せる略語・記号・句点は、聞き直さずに直す
-                i["ja"] = finish(spoken_form(i["ja"].strip()))
+                i["ja"] = unify_names(finish(spoken_form(i["ja"].strip())), self.names)
             if sorted(got) != sorted(ids):
                 return f"id が合いません。{ids} を1つずつ出力してください"
             for i in d["items"]:
@@ -369,7 +371,7 @@ class TranslateAdapter(Adapter):
 
             def check(d: dict) -> str | None:
                 for i in d["fixes"]:
-                    i["ja"] = finish(spoken_form(i["ja"].strip()))
+                    i["ja"] = unify_names(finish(spoken_form(i["ja"].strip())), self.names)
                     if not i["ja"]:
                         return f"{i['id']} の訳が空です"
                     if m := re.search(r"[A-Za-z]{2,}", i["ja"]):

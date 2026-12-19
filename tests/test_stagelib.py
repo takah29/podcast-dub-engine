@@ -9,6 +9,7 @@ from dub_core.stagelib.jatext import (
     lost_numbers,
     split_sentences,
     spoken_form,
+    unify_names,
 )
 from dub_core.stagelib.tempo import medians, tempo
 from dub_core.stagelib.timeline import Clip, Gaps, layout, utterance_spans
@@ -325,3 +326,13 @@ def test_lost_numbers():
     assert not lost_numbers("F150s and COVID-19", "トラックとコロナ")
     en = "Almost 70% in the 1960s, on 6 Minute English"
     assert not lost_numbers(en, "60年代には7割近く。シックス・ミニット・イングリッシュで")
+
+
+def test_unify_names():
+    names = ["メガン・ハッカーティ・ソリノ", "ドゥレリン・ヴァスク"]
+    assert unify_names("私はメーガン・ハッカーティ・ソリノです", names) == (
+        "私はメガン・ハッカーティ・ソリノです"
+    )
+    assert unify_names("ロバート・ヴァスクとドゥレリン・ヴァスク", names) == (
+        "ロバート・ヴァスクとドゥレリン・ヴァスク"
+    )

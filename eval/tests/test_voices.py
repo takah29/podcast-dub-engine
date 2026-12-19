@@ -123,3 +123,19 @@ def test_rare_kanji_become_kana():
 
     assert rare_kanji_to_kana("かなり怪訝な目で見る") == "かなりけげんな目で見る"
     assert rare_kanji_to_kana("普通の漢字です") == "普通の漢字です"
+
+
+def test_missed_words_become_kana():
+    from dub_core.stagelib.cer import missing_numbers
+    from dub_core.stagelib.jatext import kana_for_missed
+
+    assert kana_for_missed("今、核融合って言いました?", "今、書くようかって言いました") == (
+        "今、かくゆうごうって言いました?"
+    )
+    assert (
+        kana_for_missed("映画の初動興行収入が", "映画の初動協業収入が")
+        == "映画の初動こうぎょう収入が"
+    )
+    assert kana_for_missed("三億ドルの投資", "3億ドルの投資") == "三億ドルの投資"
+    assert not missing_numbers("1万8,000時間", "18,000時間")
+    assert missing_numbers("1万8,000時間", "8,000時間")

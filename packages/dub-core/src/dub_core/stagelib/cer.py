@@ -57,10 +57,19 @@ def cer(ref: str, hyp: str) -> float:
     return edit_distance(ref, hyp) / len(ref)
 
 
+def _join_units(text: str) -> str:
+    """「1万8,000」と「18,000」のような書き方の違いをそろえる(1万8000 → 18000)。"""
+    text = unicodedata.normalize("NFKC", text).replace(",", "")
+    return re.sub(
+        r"(\d+)万(\d{1,4})?(?![\d.])",
+        lambda m: str(int(m.group(1)) * 10_000 + int(m.group(2) or 0)),
+        text,
+    )
+
+
 def missing_numbers(ref_text: str, hyp_text: str) -> list[str]:
     """訳文の数字(単位の頭を含む)のうち、聞き取り結果に出てこないもの。"""
-    ref = unicodedata.normalize("NFKC", ref_text).replace(",", "")
-    hyp = unicodedata.normalize("NFKC", hyp_text).replace(",", "")
+    ref, hyp = _join_units(ref_text), _join_units(hyp_text)
     num = r"\d+(?:\.\d+)?"
     wanted = list(re.finditer(num, ref))
     got = re.findall(num, hyp)
