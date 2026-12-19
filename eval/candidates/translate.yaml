@@ -1,0 +1,29 @@
+# 候補名 → translate ステージの設定。
+# source: 訳す英語。asr = 選んだ ASR の結果、official = 公式文字起こし(認識誤りが無い場合の上限)
+# alt: 2つ目の認識結果として見せる ASR の候補名
+gemma4-26b:
+  adapter: llama_cpp
+  params: &gemma {repo: unsloth/gemma-4-26B-A4B-it-GGUF, file: gemma-4-26B-A4B-it-UD-Q4_K_M.gguf}
+gemma4-26b+alt:
+  adapter: llama_cpp
+  params: *gemma
+  alt: parakeet-tdt-0.6b-v3
+gemma4-26b@official:
+  adapter: llama_cpp
+  params: *gemma
+  source: official
+plamo-8b:
+  adapter: plamo
+  params: *gemma
+plamo-8b+fix:
+  adapter: plamo
+  params: {<<: *gemma, fix_source: true}
+  alt: parakeet-tdt-0.6b-v3
+plamo-8b+fix+polish:
+  adapter: plamo
+  params: {<<: *gemma, fix_source: true, polish: true}
+  alt: parakeet-tdt-0.6b-v3
+plamo-8b@official:
+  adapter: plamo
+  params: *gemma
+  source: official

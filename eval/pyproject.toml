@@ -9,6 +9,7 @@ dependencies = [
   "pyannote.metrics>=3.2",
   "pyopenjtalk-plus>=0.4",
   "pyyaml>=6",
+  "huggingface-hub>=2.8.0",
 ]
 
 [dependency-groups]
