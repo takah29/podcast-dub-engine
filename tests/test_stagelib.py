@@ -232,3 +232,14 @@ def test_plausible_fix():
     )
     # 1文に良い修正と悪い修正が混ざっていれば、良い方だけを採る
     assert plausible_fix("Dorelen likes Part 3.", "Dorelon likes Part Two.") == "Dorelon likes Part 3."
+
+
+def test_spoken_form_symbols():
+    dash, colon, amp = "\u2015" * 2, "\uff1a", "\uff06"
+    assert spoken_form(f"タフェットの{dash}あ、バートじゃなくて{dash}話") == (
+        "タフェットの、あ、バートじゃなくて、話"
+    )
+    assert spoken_form(f"アベンジャーズ{colon}エンドゲーム") == "アベンジャーズ、エンドゲーム"
+    assert spoken_form(f"そうです{dash}。") == "そうです。"
+    assert spoken_form(f"バーンズ{amp}ノーブル") == "バーンズアンドノーブル"
+    assert spoken_form("終わりです)。3:30に") == "終わりです。3:30に"

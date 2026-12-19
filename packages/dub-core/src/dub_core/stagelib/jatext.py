@@ -64,6 +64,11 @@ def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
         text = re.sub(re.escape(sign) + num, rf"\1\2{unit}", text)
     text = re.sub(r"(?<=\d)\s?[%\uff05]", "パーセント", text)
     text = re.sub(r"[(\uff08][^()\uff08\uff09]*[)\uff09]", "", text)
+    text = re.sub(r"[()\uff08\uff09]", "", text)  # 対になっていないかっこ
+    # ダッシュ・コロン・斜線は、間を表す読点にする(時刻の 3:30 などは数字に挟まれるので残る)
+    text = re.sub(r"\s*(?:[\u2014\u2015\u2500]+|(?<!\d)[:\uff1a/\uff0f](?!\d))\s*", "、", text)
+    text = re.sub(r"\s*[&\uff06]\s*", "アンド", text)
+    text = re.sub(r"、(?=[、。!?\uff01\uff1f」』])|(?<=[。!?\uff01\uff1f「『])、", "", text)
     # 大文字だけの略語は、1文字ずつ読む。複数形や所有格の s は落とす
     return re.sub(
         r"(?<![A-Za-z])([A-Z]{2,5})(?:'?s)?(?![A-Za-z])",
