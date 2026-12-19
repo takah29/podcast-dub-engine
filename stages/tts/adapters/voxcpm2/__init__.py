@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import numpy as np
+import torch
 from dub_core.stage_api import StageContext
 from voxcpm import VoxCPM
 
@@ -25,6 +26,7 @@ class AdapterImpl(TtsAdapter):
         return self.p["model"]
 
     def synthesize(self, job: Job, ref_wav: Path, seed: int) -> tuple[np.ndarray, int]:
+        torch.manual_seed(seed)  # 2.0.3 の generate には seed が無い
         kw = {}
         if self.p["continuation"]:
             kw = {"prompt_wav_path": str(ref_wav), "prompt_text": job.ref.text}
@@ -33,7 +35,6 @@ class AdapterImpl(TtsAdapter):
             reference_wav_path=str(ref_wav),
             cfg_value=self.p["cfg_value"],
             inference_timesteps=self.p["timesteps"],
-            seed=seed,
             **kw,
         )
         return np.asarray(x, dtype=np.float32).reshape(-1), self.model.tts_model.sample_rate
