@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import socket
 import subprocess
 import time
 import urllib.request
+from pathlib import Path
 from typing import Self
 
 from dub_core.envs import clean_environ
@@ -20,7 +22,14 @@ REPO, FILE = "unsloth/Qwen3.8-27B-GGUF", "Qwen3.8-27B-UD-IQ4_XS.gguf"
 class JudgeLLM:
     """`with JudgeLLM() as llm: llm.ask(...)`。バイナリは translate ステージが入れたものを使う。"""
 
-    def __init__(self, repo: str = REPO, file: str = FILE, ctx: int = 8192) -> None:
+    def __init__(
+        self, repo: str = REPO, file: str = FILE, ctx: int = 8192, cache: Path | None = None
+    ) -> None:
+        """cache を渡すと応答を保存し、途中で止まっても続きから採点できる。"""
+        self.cache = cache
+        self.saved: dict[str, str] = {}
+        if cache and cache.exists():
+            self.saved = dict(json.loads(x) for x in cache.read_text("utf-8").splitlines())
         self.name, self.repo, self.file, self.ctx = f"{repo}/{file}", repo, file, ctx
 
     def __enter__(self) -> Self:
@@ -51,6 +60,18 @@ class JudgeLLM:
         self.proc.wait(timeout=60)
 
     def ask(self, prompt: str) -> str:
+        """温度 0 なので、同じ質問には保存した応答を返す。読めない応答は呼び出し側が聞き直すので、
+        同じ質問が続いたときだけ新しく聞く。"""
+        key = hashlib.sha256(f"{self.name}\n{prompt}".encode()).hexdigest()
+        if key in self.saved:
+            return self.saved.pop(key)
+        out = self._ask(prompt)
+        if self.cache:
+            with self.cache.open("a", encoding="utf-8") as f:
+                f.write(json.dumps([key, out], ensure_ascii=False) + "\n")
+        return out
+
+    def _ask(self, prompt: str) -> str:
         body = {
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0,

@@ -103,7 +103,9 @@ def judge() -> None:
                 {
                     "source": script([(t.speaker, d["official"][t.id]) for t in w]),
                     "outputs": {
-                        n: script([(t.speaker, d["ja"][n][t.id]) for t in w]) for n in names
+                        n: script([(t.speaker, d["ja"][n][t.id]) for t in w])
+                        for n in names
+                        if not n.endswith("@official")  # 参考値で、実際には選べない
                     },
                 }
             )
@@ -113,7 +115,7 @@ def judge() -> None:
     for n in names:
         v = [x for (m, _), x in zip(flat, values, strict=True) if m == n]
         result["metricx"][n] = sum(v) / len(v)
-    with JudgeLLM() as llm:
+    with JudgeLLM(cache=RUNS / "translate_judge.jsonl") as llm:
         rows = [judge_item(s, c, o, llm.ask, rng) for s, c, o in scored]
         result["judge"] = summarize(rows)
         result["natural"] = tournament(scenes, llm.ask, rng)
