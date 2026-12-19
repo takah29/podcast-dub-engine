@@ -131,14 +131,16 @@ class TranslateAdapter(Adapter):
     def _brief(self, turns: list[Turn]) -> tuple[list[SpeakerStyle], dict[str, str]]:
         m = self.ctx.meta
         script = "\n".join(f"{t.speaker}: {t.text}" for t in turns)
-        user = P.BRIEF_USER.format(info=self._info(), script=script)
+        path = self.ctx.show_dir / "dict.yaml"
+        saved = self._load_dict(path)
+        known = "".join(f"- {k} → {v}\n" for k, v in {**saved, **m.glossary}.items())
+        known = f"\n番組の辞書(正しい表記と読み):\n{known}" if known else ""
+        user = P.BRIEF_USER.format(info=self._info(), known=known, script=script)
         d = self._json(P.BRIEF_SYSTEM, user, P.BRIEF_SCHEMA, lambda d: None)
         ids = list(dict.fromkeys(t.speaker for t in turns))
         got = {s["speaker"]: SpeakerStyle(**s) for s in d["speakers"]}
         speakers = [got.get(i) or SpeakerStyle(speaker=i) for i in ids]
         # 優先順: 呼び出し側の指定 > 番組の辞書(人が直したもの)> 今回 LLM が挙げたもの
-        path = self.ctx.show_dir / "dict.yaml"
-        saved = self._load_dict(path)
         new = {t["en"]: t["ja"] for t in d["terms"] if t["en"] and t["ja"]}
         added = {k: v for k, v in new.items() if k not in saved}
         if added:
