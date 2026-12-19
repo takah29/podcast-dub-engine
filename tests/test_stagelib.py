@@ -196,3 +196,17 @@ def test_finish():
         "それで。",
         "",
     ]
+
+
+def test_full_width_marks():
+    q, ex = "\uff1f", "\uff01"
+    text = (
+        f"今週末は映画を見に行くんですか{q}私は家で過ごすつもりなんです{ex}楽しみですね、本当に。"
+    )
+    assert split_sentences(text, 80, 5) == [
+        f"今週末は映画を見に行くんですか{q}",
+        f"私は家で過ごすつもりなんです{ex}",
+        "楽しみですね、本当に。",
+    ]
+    assert finish(f"そうですか{q}") == f"そうですか{q}"
+    assert spoken_form("約20\uff05\uff08補足\uff09です") == "約20パーセントです"

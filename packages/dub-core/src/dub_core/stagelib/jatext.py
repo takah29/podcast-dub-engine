@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+# 全角の記号は、半角と見分けがつくように文字コードで書く(\uff01 = 全角の !、\uff1f = 全角の ?)
+_END = "。!?\uff01\uff1f…"
 _DIGITS = "〇一二三四五六七八九"
 
 
@@ -60,8 +62,8 @@ def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     num = r"(\d[\d,.]*\d|\d)((?:[万億兆]|\s?(?:million|billion))?)"
     for sign, unit in (("$", "ドル"), ("£", "ポンド"), ("€", "ユーロ")):
         text = re.sub(re.escape(sign) + num, rf"\1\2{unit}", text)
-    text = re.sub(r"(?<=\d)\s?[%%]", "パーセント", text)
-    text = re.sub(r"[((][^()()]*[))]", "", text)
+    text = re.sub(r"(?<=\d)\s?[%\uff05]", "パーセント", text)
+    text = re.sub(r"[(\uff08][^()\uff08\uff09]*[)\uff09]", "", text)
     # 大文字だけの略語は、1文字ずつ読む。複数形や所有格の s は落とす
     return re.sub(
         r"(?<![A-Za-z])([A-Z]{2,5})(?:'?s)?(?![A-Za-z])",
@@ -72,10 +74,10 @@ def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
 
 def finish(text: str) -> str:
     """文末に句点を補う。無いと TTS の文末の抑揚が不安定になる。"""
-    return text if not text or text[-1] in "。!?!?…」』" else text.rstrip("、,. ") + "。"
+    return text if not text or text[-1] in _END + "」』" else text.rstrip("、,. ") + "。"
 
 
-_SENT = re.compile(r".+?(?:[。!?!?…]+[」』)]*|$)", re.DOTALL)
+_SENT = re.compile(rf".+?(?:[{_END}]+[」』)\uff09]*|$)", re.DOTALL)
 
 
 def _split_at(text: str, max_chars: int) -> list[str]:
