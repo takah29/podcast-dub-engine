@@ -13,13 +13,14 @@ import soundfile as sf
 import soxr
 from dub_core.schemas import Qc, Ref, Refs, Translation, TtsSegment, Turns
 from dub_core.stage_api import Adapter, StageContext
-from dub_core.stagelib.cer import reading_cer
+from dub_core.stagelib.cer import missing_numbers, reading_cer
 from dub_core.stagelib.jatext import split_sentences
 
 COMMON_DEFAULTS = {
     "max_chars": 80,
     "min_chars": 12,
     "cer_threshold": 0.15,
+    "cer_target": 0.05,  # これ以下なら、作り直しても良くならないとみなす
     "max_retries": 2,
     "judge": "large-v3",  # 判定用 ASR。全候補の評価で同じものを使い続ける
     "seed": 0,
@@ -143,6 +144,9 @@ class TtsAdapter(Adapter):
             sf.write(tmp, x, sr)
             heard = judge.hear(x, sr)
             c = reading_cer(job.text, heard)
+            if numbers := missing_numbers(job.text, heard):
+                c += 1.0  # 数字の読み違いは、字数が少なくても意味が変わるので不合格にする
+                self.ctx.log(f"{rel}: 数字 {numbers} が聞き取れない")
             if best is None or c < best.cer:
                 tmp.replace(dst)
                 best = TtsSegment(
@@ -155,7 +159,7 @@ class TtsAdapter(Adapter):
                     heard=heard,
                 )
             best.attempts = n + 1
-            if best.cer <= self.p["cer_threshold"]:
+            if best.cer <= self.p["cer_target"]:
                 break
         tmp.unlink(missing_ok=True)
         best.status = "ok" if best.cer <= self.p["cer_threshold"] else "failed"

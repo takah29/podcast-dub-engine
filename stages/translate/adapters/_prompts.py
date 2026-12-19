@@ -53,7 +53,6 @@ TRANSLATE_SYSTEM = """あなたは、英語ポッドキャストを日本語に�
 - backchannel: 内容のない相づちだけ(yeah, right, mm-hmm)
 - filler: 言いよどみや、意味をなさない断片だけ
 - ad: スポンサーの読み上げ、広告、ほかの番組の宣伝
-発話の一部だけが広告のときは skip にせず、広告の部分を省いて残りだけを訳す
 質問への答えになっている yes/no や、感情のこもった反応は skip せずに訳す
 
 # 例
@@ -79,6 +78,26 @@ TRANSLATE_USER = """{brief}
 訳す発話を、id ごとに JSON で出力してください。"""
 
 
+ADS_SYSTEM = (
+    """あなたは、ポッドキャストの編集者です。台本から、本編ではない宣伝の文を見つけます。"""
+)
+
+ADS_USER = """{info}
+
+台本(文ごとに番号付き):
+{script}
+
+宣伝にあたる文の番号の範囲を、JSON で出力してください。無ければ空の配列にします。
+
+宣伝にあたるもの:
+- スポンサーの読み上げ、広告("brought to you by", "sponsored by", 割引コード、サービスの売り込み)
+- 寄付や有料会員のお願い、ほかの番組の宣伝
+宣伝にあたらないもの:
+- 番組名や出演者の紹介、あいさつ、制作スタッフの紹介
+- 本編の話題として企業や商品に触れている文、「この後は〜」という回の中身の予告
+範囲は、宣伝が始まる文から終わる文まで。迷う文は含めません。"""
+
+
 def obj(**props) -> dict:
     return {
         "type": "object",
@@ -97,6 +116,9 @@ BRIEF_SCHEMA = obj(
     speakers=arr(obj(speaker=STR, name=STR, role=STR, first_person=STR, tone=STR)),
     terms=arr(obj(en=STR, ja=STR)),
 )
+
+
+ADS_SCHEMA = obj(ads=arr(obj(first={"type": "integer"}, last={"type": "integer"}, what=STR)))
 
 
 def translate_schema(ids: list[str]) -> dict:

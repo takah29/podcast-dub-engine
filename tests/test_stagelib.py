@@ -41,6 +41,11 @@ def test_single_word_speaker_flip_is_smoothed():
     assert len(ts) == 1 and ts[0].speaker == "A"
 
 
+def test_continuing_words_under_a_backchannel_are_recovered():
+    ts = build_turns(words([("A", "It's the rent."), ("B", "But then"), ("A", "I asked them.")]))
+    assert [(t.speaker, t.text) for t in ts] == [("A", "It's the rent. But then I asked them.")]
+
+
 def test_long_monologue_splits_at_sentence_end():
     ts = build_turns(words([("A", "one two three four. " * 20)]), TurnParams(max_turn_sec=8))
     assert len(ts) > 1 and all(t.text.endswith("four.") for t in ts)

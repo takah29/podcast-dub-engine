@@ -3,7 +3,7 @@ import random
 
 import pytest
 from dub_core.schemas import DiarSegment, Span, Word
-from dub_core.stagelib.cer import reading, reading_cer
+from dub_core.stagelib.cer import missing_numbers, reading, reading_cer
 from dub_eval import judge
 from dub_eval.diar import der
 from dub_eval.scorer import rtf
@@ -70,6 +70,14 @@ def test_cer_compares_readings():
     assert reading("経済") == reading("けいざい")
     assert reading_cer("今日は三人です", "きょうはさんにんです") == 0
     assert reading_cer("今日は三人です", "今日は四人です") > 0
+
+
+def test_missing_numbers():
+    assert missing_numbers("30日間の無料トライアル", "3ユニット間の無料トライアル") == ["30"]
+    assert missing_numbers("5年も前から", "バイネンも前から") == ["5"]
+    assert missing_numbers("14パーセントの差", "124%の差") == ["14"]
+    assert missing_numbers("3,000ドルと2.5倍", "3000ドルと2.5倍") == []
+    assert missing_numbers("今日は3人です", "今日は三人です") == []
 
 
 def test_rtf():

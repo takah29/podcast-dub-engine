@@ -64,17 +64,28 @@ def assign_speakers(words: list[Word], diar: list[DiarSegment]) -> list[Word]:
 
 
 def _smooth(words: list[Word]) -> list[Word]:
-    """文の途中で1語だけ話者が変わるのは、話者分離の境界のずれとみなして直す。"""
+    """話者分離の境界のずれを、単語のつながり方から直す。"""
     ws = list(words)
-    for i in range(1, len(ws) - 1):
-        a, w, b = ws[i - 1], ws[i], ws[i + 1]
+    # 文の途中の数語だけ話者が変わり、前後と途切れずつながるなら、話し続けている人の言葉とみなす
+    # (相手の相づちが重なった所で起きやすい)。相づちの語や、文として終わっているものは残す
+    i = 1
+    while i < len(ws):
+        j = i
+        while j < len(ws) and ws[j].speaker == ws[i].speaker:
+            j += 1
+        a, run = ws[i - 1], ws[i:j]
         if (
-            a.speaker == b.speaker != w.speaker
-            and w.start - a.end < 0.15
-            and b.start - w.end < 0.15
-            and normalize(w.text) not in BACKCHANNELS
+            j < len(ws)
+            and a.speaker == ws[j].speaker != run[0].speaker
+            and len(run) <= 3
+            and run[-1].end - run[0].start <= 1.0
+            and run[0].start - a.end < 0.15
+            and ws[j].start - run[-1].end < 0.15
+            and run[-1].text[-1:] not in ".?!"
+            and normalize(" ".join(w.text for w in run)) not in BACKCHANNELS
         ):
-            ws[i] = w.model_copy(update={"speaker": a.speaker})
+            ws[i:j] = [w.model_copy(update={"speaker": a.speaker}) for w in run]
+        i = j
     # 文頭・文末の1語が隣の話者に付いているずれを直す
     for i in range(1, len(ws) - 1):
         a, w, b = ws[i - 1], ws[i], ws[i + 1]

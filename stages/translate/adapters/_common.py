@@ -41,6 +41,8 @@ class TranslateAdapter(Adapter):
         todo = [t for t in turns if t.kind == "speech"]
         model = self.start(ctx)
         try:
+            ads = self._cut_ads(todo)
+            todo = [t for t in todo if t.text]
             speakers, terms = self._brief(todo)
             brief = self._brief_text(speakers, terms)
             done: dict[str, TranslationItem] = {}
@@ -50,7 +52,10 @@ class TranslateAdapter(Adapter):
         finally:
             self.stop()
         items = [
-            done.get(t.id) or TranslationItem(id=t.id, skip=True, reason="backchannel")
+            done.get(t.id)
+            or TranslationItem(
+                id=t.id, skip=True, reason="ad" if t.kind == "speech" else "backchannel"
+            )
             for t in turns
         ]
         Translation(model=model, speakers=speakers, items=items).save(ctx.path("translation.json"))
@@ -60,20 +65,47 @@ class TranslateAdapter(Adapter):
             "skipped": {
                 r: sum(i.reason == r for i in items) for r in ("backchannel", "filler", "ad")
             },
+            "ads": ads,
             "repairs": self.repairs,
         }
+
+    def _info(self) -> str:
+        m = self.ctx.meta
+        rows = (("番組", m.show), ("回", m.title), ("紹介文", m.show_notes))
+        return "\n".join(f"{k}: {v}" for k, v in rows if v) or "(番組情報なし)"
+
+    # ---- 広告 ----
+
+    def _cut_ads(self, turns: list[Turn]) -> list[str]:
+        """広告の文を turns の text から取り除く。発話の一部だけが広告でも、残りは訳せる。"""
+        sents: list[tuple[Turn, str]] = []
+        for t in turns:
+            sents += [(t, s) for s in re.findall(r".+?(?:[.?!](?=\s|$)|$)\s*", t.text)]
+        n = len(sents)
+        script = "\n".join(f"{i} {t.speaker}: {s.strip()}" for i, (t, s) in enumerate(sents))
+
+        def check(d: dict) -> str | None:
+            if any(not 0 <= a["first"] <= a["last"] < n for a in d["ads"]):
+                return f"番号は 0 から {n - 1} の範囲で、first <= last にしてください"
+            if sum(a["last"] - a["first"] + 1 for a in d["ads"]) > n * 0.4:
+                return "範囲が広すぎます。本編を含めないでください"
+            return None
+
+        user = P.ADS_USER.format(info=self._info(), script=script)
+        found = self._json(P.ADS_SYSTEM, user, P.ADS_SCHEMA, check)["ads"]
+        cut = {i for a in found for i in range(a["first"], a["last"] + 1)}
+        for t in {id(t): t for i, (t, _) in enumerate(sents) if i in cut}.values():
+            t.text = "".join(s for i, (u, s) in enumerate(sents) if u is t and i not in cut).strip()
+        for a in found:
+            self.ctx.log(f"広告を省略: {a['what']} ({a['last'] - a['first'] + 1} 文)")
+        return [a["what"] for a in found]
 
     # ---- 下調べ ----
 
     def _brief(self, turns: list[Turn]) -> tuple[list[SpeakerStyle], dict[str, str]]:
         m = self.ctx.meta
-        info = "\n".join(
-            f"{k}: {v}"
-            for k, v in (("番組", m.show), ("回", m.title), ("紹介文", m.show_notes))
-            if v
-        )
         script = "\n".join(f"{t.speaker}: {t.text}" for t in turns)
-        user = P.BRIEF_USER.format(info=info or "(番組情報なし)", script=script)
+        user = P.BRIEF_USER.format(info=self._info(), script=script)
         d = self._json(P.BRIEF_SYSTEM, user, P.BRIEF_SCHEMA, lambda d: None)
         ids = list(dict.fromkeys(t.speaker for t in turns))
         got = {s["speaker"]: SpeakerStyle(**s) for s in d["speakers"]}

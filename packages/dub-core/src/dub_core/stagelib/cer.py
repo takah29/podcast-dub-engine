@@ -57,5 +57,22 @@ def cer(ref: str, hyp: str) -> float:
     return edit_distance(ref, hyp) / len(ref)
 
 
+def missing_numbers(ref_text: str, hyp_text: str) -> list[str]:
+    """訳文の数字(単位の頭を含む)のうち、聞き取り結果に出てこないもの。"""
+    ref = unicodedata.normalize("NFKC", ref_text).replace(",", "")
+    hyp = unicodedata.normalize("NFKC", hyp_text).replace(",", "")
+    num = r"\d+(?:\.\d+)?"
+    wanted = list(re.finditer(num, ref))
+    got = re.findall(num, hyp)
+    # 「三人」のように漢字やかなで聞き取られた分だけ、読みで探す。数字が揃っているのに値が
+    # 違うなら読み違い(読みで探すと、124 の中に 14 が見つかってしまう)
+    heard = reading(hyp) if len(got) < len(wanted) else ""
+    return [
+        m.group()
+        for m in wanted
+        if m.group() not in got and reading(ref[m.start() : m.end() + 1]) not in (heard or " ")
+    ]
+
+
 def reading_cer(ref_text: str, hyp_text: str) -> float:
     return cer(reading(ref_text), reading(hyp_text))
