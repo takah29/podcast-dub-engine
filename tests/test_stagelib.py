@@ -12,6 +12,7 @@ from dub_core.stagelib.turns import (
     build_turns,
     join_split_ends,
     other_hearing,
+    settle_fragments,
 )
 
 
@@ -177,6 +178,7 @@ def test_kanji_numbers():
     cases = {
         "14パーセント": "十四パーセント",
         "5年、200個": "五年、二百個",
+        "1株79ドル、11株": "ひとかぶ七十九ドル、十一株",
         "3,000ドルと1万5000円": "三千ドルと一万五千円",
         "2026年": "二千二十六年",
         "10000と10005": "一万と一万五",
@@ -276,6 +278,24 @@ def test_spoken_form_symbols():
     assert spoken_form(f"そうです{dash}。") == "そうです。"
     assert spoken_form(f"バーンズ{amp}ノーブル") == "バーンズアンドノーブル"
     assert spoken_form("終わりです)。3:30に") == "終わりです。3:30に"
+
+
+def test_settle_fragments():
+    def settle(*texts):
+        ts = [
+            Turn(id=f"u{i}", speaker="S1", text=t, words=[], start=i, end=i + 1)
+            for i, t in enumerate(texts)
+        ]
+        settle_fragments(ts)
+        return [t.text for t in ts]
+
+    assert settle("Something else. I, ", "I said so.") == ["Something else.", "I said so."]
+    assert settle("Many movies. Yeah, and", "they built it up.") == [
+        "Many movies.",
+        "Yeah, and they built it up.",
+    ]
+    keep = ["Week", "It costs 3.5 dollars", "Right? Yes.", "Well. So the other thing is"]
+    assert settle(*keep) == keep
 
 
 def test_join_split_ends():

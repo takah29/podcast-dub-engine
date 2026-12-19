@@ -33,6 +33,11 @@ def _kanji_int(s: str) -> str:
     return out
 
 
+def _plain_counters(text: str) -> str:
+    """漢数字にすると読み崩れる数え方を、かなにする。"""
+    return re.sub(r"(?<![\d.,])1株", "ひとかぶ", text)
+
+
 def kanji_numbers(text: str) -> str:
     """算用数字を漢数字に直す。算用数字のままだと、TTS が英語や中国語の読みに引きずられる。"""
 
@@ -41,6 +46,7 @@ def kanji_numbers(text: str) -> str:
         return _kanji_int(whole) + ("点" + "".join(_DIGITS[int(c)] for c in frac) if frac else "")
 
     text = re.sub(r"[0-9.,]+", lambda m: unicodedata.normalize("NFKC", m.group()), text)
+    text = _plain_counters(text)
     return re.sub(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?", conv, text)
 
 

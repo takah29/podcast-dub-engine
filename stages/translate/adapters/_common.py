@@ -12,7 +12,7 @@ from dub_core.schemas import Asr, SpeakerStyle, Translation, TranslationItem, Tu
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.asrfix import plausible_fix
 from dub_core.stagelib.jatext import finish, spoken_form
-from dub_core.stagelib.turns import join_split_ends, other_hearing
+from dub_core.stagelib.turns import join_split_ends, other_hearing, settle_fragments
 
 from . import _prompts as P
 
@@ -60,6 +60,7 @@ class TranslateAdapter(Adapter):
         model = self.start(ctx)
         try:
             joined = join_split_ends(todo)
+            settle_fragments(todo)
             todo = [t for t in todo if t.text]
             ads = self._cut_ads(todo)
             todo = [t for t in todo if t.text]

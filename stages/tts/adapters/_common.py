@@ -17,7 +17,7 @@ from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.cer import missing_numbers, reading_cer
 from dub_core.stagelib.jatext import kanji_numbers, rare_kanji_to_kana, split_sentences
 from dub_core.stagelib.pitch import median_pitch, octaves
-from dub_core.stagelib.tempo import medians, rate, tempo
+from dub_core.stagelib.tempo import medians, moras, rate, tempo
 
 COMMON_DEFAULTS = {
     "max_chars": 80,
@@ -25,6 +25,7 @@ COMMON_DEFAULTS = {
     "cer_threshold": 0.15,
     "cer_target": 0.05,  # これ以下なら、作り直しても良くならないとみなす
     "max_retries": 2,
+    "short_retries": 6,  # ごく短い文(12 拍以下)の作り直しの上限。発音がぶれやすく、作るのは速い
     "kanji_numbers": True,  # 算用数字を漢数字にしてから読ませる
     "judge": "large-v3",  # 判定用 ASR。全候補の評価で同じものを使い続ける
     "seed": 0,
@@ -357,7 +358,9 @@ class TtsAdapter(Adapter):
             x, sr = sf.read(ref_path, dtype="float32", always_2d=True)
             self.pitch[ref_path] = median_pitch(x.mean(1), sr)
         best: TtsSegment | None = None
-        for n in range(self.p["max_retries"] + 1):
+        size = moras(job.text)
+        retries = self.p["short_retries"] if size <= 12 else self.p["max_retries"]
+        for n in range(retries + 1):
             x, sr = self.synthesize(spoken, ref_path, seed + n)
             x = trim_silence(x, sr)
             sf.write(tmp, x, sr)
@@ -366,6 +369,8 @@ class TtsAdapter(Adapter):
             if numbers := missing_numbers(job.text, heard):
                 c += 1.0  # 数字の読み違いは、字数が少なくても意味が変わるので不合格にする
                 self.ctx.log(f"{rel}: 数字 {numbers} が聞き取れない")
+            if len(x) / sr > 0.8 + 0.25 * size:
+                c += 0.5  # 文の長さに対して長すぎる。息やうなり声が付いている
             # 声の高さが手本から大きく外れたら、別人の声に聞こえる。短い文は測り違えるので見ない
             drift = octaves(median_pitch(x, sr), self.pitch[ref_path]) if len(x) > 1.5 * sr else 0.0
             if drift > PITCH_LIMIT:

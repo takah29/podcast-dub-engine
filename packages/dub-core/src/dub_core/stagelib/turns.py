@@ -203,6 +203,20 @@ def build_turns(words: list[Word], p: TurnParams | None = None) -> list[Turn]:
     return [t.model_copy(update={"id": f"u{n:04d}"}) for n, t in enumerate(out, 1)]
 
 
+def settle_fragments(turns: list[Turn], max_words: int = 2) -> None:
+    """言い終えた文の後に残った、1〜2語の言いかけを片付ける(「… something else. I,」の I)。
+
+    次の発話が小文字で始まるなら、その文の頭なので次へ移す。そうでなければ落とす。
+    """
+    for k, t in enumerate(turns):
+        m = re.search(r"^(.*[.?!]\"?)\s+([^.?!]+)$", t.text.strip(), re.DOTALL)
+        if not m or len(m.group(2).split()) > max_words:
+            continue
+        t.text = m.group(1)
+        if k + 1 < len(turns) and turns[k + 1].text[:1].islower():
+            turns[k + 1].text = f"{m.group(2).strip()} {turns[k + 1].text}"
+
+
 def join_split_ends(turns: list[Turn], max_words: int = 2, max_gap: float = 1.0) -> set[str]:
     """話者の判定の揺れで、文の最後の1〜2語だけが次の発話に分かれたものを、前の発話に戻す。
 
