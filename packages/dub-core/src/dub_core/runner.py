@@ -48,7 +48,11 @@ STAGES: tuple[StageDef, ...] = (
     StageDef("diarize", ("audio_16k.wav", "asr.json"), ("diar.json", "turns.json")),
     StageDef("refs", ("audio_orig.wav", "diar.json", "turns.json"), ("refs.json", "refs/")),
     StageDef("translate", ("turns.json",), ("translation.json",), uses_meta=True),
-    StageDef("tts", ("translation.json", "refs.json", "refs/"), ("qc.json", "tts/")),
+    StageDef(
+        "tts",
+        ("turns.json", "translation.json", "refs.json", "refs/"),
+        ("qc.json", "tts/"),
+    ),
     StageDef(
         "assemble",
         ("audio_orig.wav", "turns.json", "translation.json", "qc.json", "tts/"),

@@ -1,0 +1,180 @@
+"""翻訳 adapter の共通部分。LLM への問い合わせ方だけを各 adapter が実装する。"""
+
+from __future__ import annotations
+
+import json
+import re
+from abc import abstractmethod
+from pathlib import Path
+
+import yaml
+from dub_core.schemas import SpeakerStyle, Translation, TranslationItem, Turn, Turns
+from dub_core.stage_api import Adapter, StageContext
+
+from . import _prompts as P
+
+COMMON_DEFAULTS = {
+    "window_turns": 6,  # 一度に訳す発話の数
+    "window_chars": 2500,
+    "context_turns": 8,  # 文脈として渡す、訳済みの発話の数
+    "lookahead_turns": 2,
+    "retries": 2,
+}
+
+
+class TranslateAdapter(Adapter):
+    @abstractmethod
+    def start(self, ctx: StageContext) -> str:
+        """準備をして、モデル名を返す。"""
+
+    def stop(self) -> None:
+        """後始末。"""
+
+    @abstractmethod
+    def ask(self, system: str, user: str, schema: dict, seed: int) -> str:
+        """schema に沿った JSON の文字列を返す。"""
+
+    def run(self, ctx: StageContext) -> None:
+        self.ctx = ctx
+        self.repairs = 0
+        turns = Turns.load(ctx.path("turns.json")).turns
+        todo = [t for t in turns if t.kind == "speech"]
+        model = self.start(ctx)
+        try:
+            speakers, terms = self._brief(todo)
+            brief = self._brief_text(speakers, terms)
+            done: dict[str, TranslationItem] = {}
+            for window in self._windows(todo):
+                self._translate(window, todo, done, brief)
+                ctx.log(f"{len(done)}/{len(todo)} 発話")
+        finally:
+            self.stop()
+        items = [
+            done.get(t.id) or TranslationItem(id=t.id, skip=True, reason="backchannel")
+            for t in turns
+        ]
+        Translation(model=model, speakers=speakers, items=items).save(ctx.path("translation.json"))
+        ctx.result.models = [model]
+        ctx.result.metrics = {
+            "translated": sum(not i.skip for i in items),
+            "skipped": {
+                r: sum(i.reason == r for i in items) for r in ("backchannel", "filler", "ad")
+            },
+            "repairs": self.repairs,
+        }
+
+    # ---- 下調べ ----
+
+    def _brief(self, turns: list[Turn]) -> tuple[list[SpeakerStyle], dict[str, str]]:
+        m = self.ctx.meta
+        info = "\n".join(
+            f"{k}: {v}"
+            for k, v in (("番組", m.show), ("回", m.title), ("紹介文", m.show_notes))
+            if v
+        )
+        script = "\n".join(f"{t.speaker}: {t.text}" for t in turns)
+        user = P.BRIEF_USER.format(info=info or "(番組情報なし)", script=script)
+        d = self._json(P.BRIEF_SYSTEM, user, P.BRIEF_SCHEMA, lambda d: None)
+        ids = list(dict.fromkeys(t.speaker for t in turns))
+        got = {s["speaker"]: SpeakerStyle(**s) for s in d["speakers"]}
+        speakers = [got.get(i) or SpeakerStyle(speaker=i) for i in ids]
+        # 優先順: 呼び出し側の指定 > 番組の辞書(人が直したもの)> 今回 LLM が挙げたもの
+        path = self.ctx.show_dir / "dict.yaml"
+        saved = self._load_dict(path)
+        new = {t["en"]: t["ja"] for t in d["terms"] if t["en"] and t["ja"]}
+        added = {k: v for k, v in new.items() if k not in saved}
+        if added:
+            text = yaml.safe_dump({**saved, **added}, allow_unicode=True, sort_keys=False)
+            path.write_text(
+                "# 読み方辞書(英語: 読み)。手で直した内容は上書きしない\n" + text, "utf-8"
+            )
+        return speakers, {**new, **saved, **m.glossary}
+
+    @staticmethod
+    def _load_dict(path: Path) -> dict[str, str]:
+        d = yaml.safe_load(path.read_text("utf-8")) if path.exists() else None
+        return {str(k): str(v) for k, v in (d or {}).items()}
+
+    def _brief_text(self, speakers: list[SpeakerStyle], terms: dict[str, str]) -> str:
+        m = self.ctx.meta
+        lines = ["# 番組", f"{m.show or ''} {m.title or ''}".strip() or "(情報なし)", "", "# 話者"]
+        for s in speakers:
+            who = "、".join(x for x in (s.name, s.role) if x) or "不明"
+            lines.append(f"- {s.speaker}: {who}。一人称は「{s.first_person or '私'}」。{s.tone}")
+        lines += ["", "# 用語(この表記で読み上げる)", *(f"- {k} → {v}" for k, v in terms.items())]
+        return "\n".join(lines)
+
+    # ---- 翻訳 ----
+
+    def _windows(self, turns: list[Turn]) -> list[list[Turn]]:
+        out: list[list[Turn]] = []
+        for t in turns:
+            size = sum(len(x.text) for x in out[-1]) if out else 0
+            if (
+                out
+                and len(out[-1]) < self.p["window_turns"]
+                and size + len(t.text) <= self.p["window_chars"]
+            ):
+                out[-1].append(t)
+            else:
+                out.append([t])
+        return out
+
+    def _translate(self, window, turns, done, brief) -> None:
+        a = turns.index(window[0])
+        before = turns[max(0, a - self.p["context_turns"]) : a]
+        after = turns[a + len(window) :][: self.p["lookahead_turns"]]
+        ctx_lines = [
+            f"{t.speaker}: {t.text}\n  → {done[t.id].ja or '(省略)'}"
+            for t in before
+            if t.id in done
+        ]
+        ids = [t.id for t in window]
+        user = P.TRANSLATE_USER.format(
+            brief=brief,
+            context="\n".join(ctx_lines) or "(ここが冒頭)",
+            lookahead="\n".join(f"{t.speaker}: {t.text}" for t in after) or "(ここで終わり)",
+            targets="\n".join(f"[{t.id}] {t.speaker}: {t.text}" for t in window),
+        )
+
+        def check(d: dict) -> str | None:
+            got = [i["id"] for i in d["items"]]
+            if sorted(got) != sorted(ids):
+                return f"id が合いません。{ids} を1つずつ出力してください"
+            for i in d["items"]:
+                if not i["skip"] and not i["ja"].strip():
+                    return f"{i['id']} の訳が空です"
+                if not i["skip"] and (m := re.search(r"[A-Za-z]{2,}", i["ja"])):
+                    return f"{i['id']} に英字「{m.group()}」が残っています。読みをカタカナで書いてください"
+            return None
+
+        d = self._json(P.TRANSLATE_SYSTEM, user, P.translate_schema(ids), check)
+        for i in d["items"]:
+            done[i["id"]] = TranslationItem(
+                id=i["id"],
+                ja="" if i["skip"] else i["ja"].strip(),
+                skip=i["skip"],
+                reason=(i["reason"] or "filler") if i["skip"] else None,
+            )
+
+    def _json(self, system: str, user: str, schema: dict, check) -> dict:
+        """形と内容を確かめ、だめなら指摘を添えて聞き直す。"""
+        note, last = "", None
+        for n in range(self.p["retries"] + 1):
+            raw = self.ask(system, user + note, schema, seed=n)
+            try:
+                d = json.loads(raw)
+                missing = set(schema["required"]) - set(d)
+                problem = f"キーが足りません: {missing}" if missing else check(d)
+                last = d if not missing else last
+            except ValueError as e:
+                problem = f"JSON として読めません: {e}"
+            if not problem:
+                return d
+            self.repairs += 1
+            self.ctx.log(f"聞き直し: {problem}")
+            note = f"\n\n前回の出力の問題: {problem}"
+        # 英字が残っただけなら先へ進む(往復チェックで拾える)。形が壊れていれば止める
+        if last is not None and "英字" in problem:
+            return last
+        raise RuntimeError(f"翻訳 LLM の出力を直せませんでした: {problem}")

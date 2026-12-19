@@ -128,3 +128,27 @@ eval/data/*/
 eval/runs/
 eval/listen/*
 !eval/listen/.gitkeep
+
+# 人の声・発言・個人に関するデータは、場所を問わずコミットしない
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.ogg
+*.opus
+transcript_raw.txt
+transcript.json
+asr.json
+turns.json
+translation.json
+refs.json
+refs.*.json
+manifest.json
+meta.json
+dict.yaml
+work/
+.env*
+
+# 作業文書(設計・進捗・評価レポート)はリポジトリに置かない
+eval/data/
+eval/report*.md

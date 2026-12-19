@@ -1,8 +1,23 @@
+# ステージ名 → adapter + パラメータ。
+# 同じ adapter のパラメータだけを変えるときは、差分だけを書いた YAML を --config で渡せばよい。
 stages:
-  prepare: {adapter: dummy}
-  asr: {adapter: dummy}
-  diarize: {adapter: dummy}
-  refs: {adapter: dummy}
-  translate: {adapter: dummy}
-  tts: {adapter: dummy}
-  assemble: {adapter: dummy}
+  prepare:
+    adapter: ffmpeg_silero
+  asr:
+    adapter: faster_whisper
+    params: {model: large-v3, compute_type: float16}
+  diarize:
+    adapter: sortformer
+    params: {model: nvidia/diar_streaming_sortformer_4spk-v2.1}
+  refs:
+    adapter: select
+  translate:
+    adapter: llama_cpp
+    params:
+      repo: unsloth/gemma-4-26B-A4B-it-GGUF
+      file: gemma-4-26B-A4B-it-UD-Q4_K_M.gguf
+  tts:
+    adapter: qwen3_tts
+    params: {model: Qwen/Qwen3-TTS-12Hz-1.7B-Base}
+  assemble:
+    adapter: concat
