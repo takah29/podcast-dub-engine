@@ -1,0 +1,18 @@
+# uv workspace のルート。members は dub-core だけ(ステージと eval は独立した uv プロジェクト)。
+[tool.uv.workspace]
+members = ["packages/dub-core"]
+
+[tool.uv.sources]
+dub-core = { workspace = true }
+
+[dependency-groups]
+dev = ["dub-core", "pytest>=8", "ruff>=0.8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+extend-ignore = ["PLW1510", "SIM905", "RUF012"]

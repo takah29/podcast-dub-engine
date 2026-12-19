@@ -1,0 +1,61 @@
+"""往復チェック用の CER。表記ゆれ(漢字/かな/数字)を誤りに数えないよう、読みで比べる。"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+
+
+def edit_distance(a, b) -> int:
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        cur = [i]
+        for j, y in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[-1] + 1, prev[j - 1] + (x != y)))
+        prev = cur
+    return prev[-1]
+
+
+def to_katakana(text: str) -> str:
+    return "".join(chr(ord(c) + 0x60) if "ぁ" <= c <= "ゖ" else c for c in text)
+
+
+def reading(text: str) -> str:
+    """カタカナの読み。pyopenjtalk が要る(tts と eval の環境に入れてある)。"""
+    import pyopenjtalk
+
+    text = unicodedata.normalize("NFKC", text)
+    return normalize_reading(pyopenjtalk.g2p(text, kana=True))
+
+
+_A, _I = "アカサタナハマヤラワガザダバパァャヮ", "イキシチニヒミリギジヂビピィ"
+_U, _E = "ウクスツヌフムユルグズヅブプゥュヴ", "エケセテネヘメレゲゼデベペェ"
+_O = "オコソトノホモヨロヲゴゾドボポォョ"
+# 直前のかな → 長音とみなす母音の書き方(エイ = エー、オウ = オー)
+_LONG = {
+    **dict.fromkeys(_A, "ア"),
+    **dict.fromkeys(_I, "イ"),
+    **dict.fromkeys(_U, "ウ"),
+    **dict.fromkeys(_E, "エイ"),
+    **dict.fromkeys(_O, "オウ"),
+}
+
+
+def normalize_reading(kana: str) -> str:
+    """長音の書き方の違いと、記号・小さな表記ゆれを吸収する。"""
+    s = to_katakana(unicodedata.normalize("NFKC", kana))
+    s = re.sub(r"[^ァ-ヶーa-zA-Z0-9]", "", s).replace("ヂ", "ジ").replace("ヅ", "ズ")
+    out: list[str] = []
+    for c in s:
+        out.append("ー" if out and c in _LONG.get(out[-1], "") else c)
+    return "".join(out).lower()
+
+
+def cer(ref: str, hyp: str) -> float:
+    if not ref:
+        return 0.0 if not hyp else 1.0
+    return edit_distance(ref, hyp) / len(ref)
+
+
+def reading_cer(ref_text: str, hyp_text: str) -> float:
+    return cer(reading(ref_text), reading(hyp_text))

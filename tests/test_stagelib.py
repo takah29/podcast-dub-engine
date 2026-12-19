@@ -1,0 +1,108 @@
+import pytest
+from dub_core.schemas import DiarSegment, Span, Word
+from dub_core.stagelib.cer import cer, edit_distance, normalize_reading
+from dub_core.stagelib.chunking import speech_chunks
+from dub_core.stagelib.jatext import split_sentences
+from dub_core.stagelib.timeline import Clip, Gaps, layout, utterance_spans
+from dub_core.stagelib.turns import TurnParams, assign_speakers, build_turns
+
+
+def words(script, dur=0.3, gap=0.05):
+    """[("A", "Hello there."), ("B", "Yeah.")] → 話者付きの単語列。"""
+    t, out = 0.0, []
+    for spk, text in script:
+        for w in text.split():
+            out.append(Word(text=w, start=t, end=t + dur, speaker=spk))
+            t += dur + gap
+    return out
+
+
+def test_backchannel_is_marked_and_turn_is_joined():
+    ts = build_turns(words([("A", "So the thing is"), ("B", "Yeah."), ("A", "it never worked.")]))
+    assert [(t.speaker, t.kind) for t in ts] == [("A", "speech"), ("B", "backchannel")]
+    assert ts[0].text == "So the thing is it never worked."
+    assert [t.id for t in ts] == ["u0001", "u0002"]
+
+
+def test_answer_to_question_is_not_backchannel():
+    ts = build_turns(words([("A", "Did it work?"), ("B", "Yeah."), ("A", "That is great news.")]))
+    assert [(t.speaker, t.kind) for t in ts] == [("A", "speech"), ("B", "speech"), ("A", "speech")]
+
+
+def test_short_question_is_kept():
+    ts = build_turns(
+        words([("A", "We lost a million"), ("B", "A million?"), ("A", "Yes a million.")])
+    )
+    assert all(t.kind == "speech" for t in ts) and len(ts) == 3
+
+
+def test_single_word_speaker_flip_is_smoothed():
+    ts = build_turns(words([("A", "I went to"), ("B", "the"), ("A", "store today.")]))
+    assert len(ts) == 1 and ts[0].speaker == "A"
+
+
+def test_long_monologue_splits_at_sentence_end():
+    ts = build_turns(words([("A", "one two three four. " * 20)]), TurnParams(max_turn_sec=8))
+    assert len(ts) > 1 and all(t.text.endswith("four.") for t in ts)
+    assert sum(len(t.words) for t in ts) == 80
+
+
+def test_assign_speakers_by_overlap_then_nearest():
+    diar = [DiarSegment(start=0, end=1, speaker="A"), DiarSegment(start=0.9, end=3, speaker="B")]
+    ws = [
+        Word(text=t, start=s, end=e) for t, s, e in [("a", 0.2, 0.5), ("b", 0.8, 1.4), ("c", 5, 6)]
+    ]
+    assert [w.speaker for w in assign_speakers(ws, diar)] == ["A", "B", "B"]
+
+
+def test_chunks_cut_only_in_silence():
+    segs = [
+        Span(start=0, end=10),
+        Span(start=11, end=20),
+        Span(start=20.1, end=28),
+        Span(start=40, end=90),
+    ]
+    ch = speech_chunks(segs, max_len=30)
+    assert [(round(c.start, 2), round(c.end, 2)) for c in ch] == [(0, 28.2), (39.8, 90.2)]
+    for c in speech_chunks(segs, max_len=12):
+        assert not any(s.start < c.start < s.end or s.start < c.end < s.end for s in segs)
+
+
+def test_split_sentences():
+    assert split_sentences("今日は経済の話をします。よろしくお願いしますね!") == [
+        "今日は経済の話をします。",
+        "よろしくお願いしますね!",
+    ]
+    assert split_sentences("ええ。そうなんですよ、本当に。") == ["ええ。そうなんですよ、本当に。"]
+    long = "物価が上がって、給料は上がらなくて、それでも家賃は払わないといけなくて、みんな困っているんです。"
+    parts = split_sentences(long, max_chars=30)
+    assert "".join(parts) == long and all(len(p) <= 30 for p in parts)
+    assert all(p[-1] in "、。" for p in parts)
+    assert all(len(p) <= 10 for p in split_sentences("あ" * 35, max_chars=10))
+    assert split_sentences("") == [] and split_sentences("…") == []
+
+
+def test_cer_known_values():
+    assert edit_distance("kitten", "sitting") == 3
+    assert cer("あいうえお", "あいうえ") == pytest.approx(0.2)
+    assert cer("", "") == 0 and cer("", "あ") == 1
+
+
+def test_reading_normalization_absorbs_long_vowels():
+    assert normalize_reading("ケイザイ") == normalize_reading("けーざい")
+    assert normalize_reading("オウサマ、") == normalize_reading("オーサマ")
+    assert normalize_reading("カイ") != normalize_reading("カー")
+
+
+def test_layout_gaps():
+    g = Gaps(speaker_change=0.3, same_speaker=0.15, sentence=0.1)
+    cs = [
+        Clip("u1", "A", "", 1.0),
+        Clip("u1", "A", "", 2.0),
+        Clip("u2", "B", "", 1.0),
+        Clip("u3", "B", "", 1.0),
+    ]
+    placed = layout(cs, g, offset=5)
+    assert [p.start for p in placed] == pytest.approx([5.0, 6.1, 8.4, 9.55])
+    assert utterance_spans(placed)["u1"] == pytest.approx((5.0, 8.1))
+    assert layout([], g) == []

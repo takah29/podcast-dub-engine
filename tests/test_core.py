@@ -1,0 +1,166 @@
+import json
+import subprocess
+import sys
+import textwrap
+
+import pytest
+import yaml
+from dub_core import cli, config, envs, runner
+from dub_core.schemas import Manifest, Meta, Transcript, TranslationItem
+from pydantic import ValidationError
+
+ADAPTER = """
+from dub_core.stage_api import Adapter
+
+class AdapterImpl(Adapter):
+    DEFAULTS = {"text": "x", "fail": False, "fallbacks": 0, "keep_jingles": False}
+
+    def run(self, ctx):
+        ctx.log("hello")
+        if self.p["fail"]:
+            raise RuntimeError("boom")
+        for o in %r:
+            p = ctx.path(o)
+            if o.endswith("/"):
+                p.mkdir(exist_ok=True)
+                (p / "f.txt").write_text(self.p["text"])
+            else:
+                p.write_text(self.p["text"])
+        ctx.result.models = ["dummy"]
+        ctx.result.fallbacks = self.p["fallbacks"]
+"""
+
+
+@pytest.fixture
+def dummy(tmp_path, monkeypatch):
+    """全ステージをダミーにしたエンジン。環境は、今の python への symlink で代用する。"""
+    root = tmp_path / "bundle"
+    for s in runner.STAGES:
+        d = root / "stages" / s.name
+        (d / "adapters").mkdir(parents=True)
+        (d / "adapters" / "dummy.py").write_text(textwrap.dedent(ADAPTER) % (s.outputs,))
+        (d / "pyproject.toml").write_text("[project]\nname='x'\nversion='0'\n")
+        (d / "uv.lock").write_text("")
+    (root / "configs").mkdir()
+    conf = {"stages": {s.name: {"adapter": "dummy"} for s in runner.STAGES}}
+    (root / "configs" / "default.yaml").write_text(yaml.safe_dump(conf))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    for m in (config, envs):
+        monkeypatch.setattr(m, "bundle_root", lambda: root)
+    for s in runner.STAGES:
+        env = envs.resolve_env(s.name, "dummy")
+        env.python.parent.mkdir(parents=True)
+        env.python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+        env.python.chmod(0o755)
+        (env.path / envs.STAMP).write_text(env.lock_digest())
+    audio = tmp_path / "in.mp3"
+    audio.write_bytes(b"audio")
+    return tmp_path, audio, root
+
+
+def conf(tmp, **stages):
+    p = tmp / "c.yaml"
+    p.write_text(yaml.safe_dump({"stages": stages}))
+    return str(p)
+
+
+def started(work):
+    m = json.loads((work / "manifest.json").read_text())
+    return m, {k: v["started_at"] + str(v["seconds"]) for k, v in m["stages"].items()}
+
+
+def test_run_then_skip_then_partial_rerun(dummy, capsys):
+    tmp, audio, _ = dummy
+    work = tmp / "w"
+    assert cli.run(["run", str(audio), "--workdir", str(work)]) == 0
+    m, _ = started(work)
+    assert m["status"] == "done" and m["schema_version"] == 1 and len(m["stages"]) == 7
+    assert m["stages"]["asr"]["models"] == ["dummy"]
+    capsys.readouterr()
+
+    assert cli.run(["run", str(audio), "--workdir", str(work)]) == 0
+    assert capsys.readouterr().out.count("スキップ") == 7
+
+    # 訳だけ変えると、translate 以降だけが動く
+    c = conf(tmp, translate={"params": {"text": "y"}})
+    assert cli.run(["run", str(audio), "--workdir", str(work), "--config", c]) == 0
+    assert capsys.readouterr().out.count("スキップ") == 4
+
+
+def test_failure_then_resume(dummy, capsys):
+    tmp, audio, _ = dummy
+    work = tmp / "w"
+    c = conf(tmp, tts={"params": {"fail": True}})
+    assert cli.run(["run", str(audio), "--workdir", str(work), "--config", c]) == 1
+    m, _ = started(work)
+    assert m["status"] == "failed" and m["stages"]["tts"]["status"] == "failed"
+    assert "boom" in (work / "logs" / "tts.log").read_text()
+    capsys.readouterr()
+    assert cli.run(["run", str(audio), "--workdir", str(work)]) == 0
+    assert capsys.readouterr().out.count("スキップ") == 5
+
+
+def test_fallback_exit_code(dummy):
+    tmp, audio, _ = dummy
+    c = conf(tmp, tts={"params": {"fallbacks": 2}})
+    assert cli.run(["run", str(audio), "--workdir", str(tmp / "w"), "--config", c]) == 2
+
+
+def test_adapter_edit_invalidates_only_that_stage(dummy, capsys):
+    tmp, audio, root = dummy
+    args = ["run", str(audio), "--workdir", str(tmp / "w")]
+    cli.run(args)
+    with (root / "stages/assemble/adapters/dummy.py").open("a") as f:
+        f.write("# changed\n")
+    (root / "stages/asr/adapters/other.py").write_text("# 使わない adapter\n")
+    capsys.readouterr()
+    cli.run(args)
+    assert capsys.readouterr().out.count("スキップ") == 6
+
+
+def test_lock_excludes_other_process(dummy):
+    tmp, audio, _ = dummy
+    hold = (
+        "from dub_core.runner import run_lock\nimport sys\n"
+        "with run_lock():\n print('held', flush=True); sys.stdin.read()\n"
+    )
+    p = subprocess.Popen(
+        [sys.executable, "-c", hold], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    )
+    assert p.stdout.readline().strip() == "held"
+    args = ["run", str(audio), "--workdir", str(tmp / "w")]
+    assert cli.run(args) == cli.EXIT_BUSY
+    p.communicate("")
+    assert cli.run(args) == 0
+
+
+def test_usage_error_does_not_look_like_fallback():
+    with pytest.raises(SystemExit) as e:
+        cli.run(["run"])
+    assert e.value.code == cli.EXIT_USAGE
+
+
+def test_config_merge(dummy):
+    tmp, _, _ = dummy
+    c = config.load_config(conf(tmp, tts={"params": {"text": "z"}}))
+    assert c.stages["tts"].params == {"text": "z"} and c.stages["asr"].adapter == "dummy"
+    c = config.load_config(conf(tmp, tts={"adapter": "new"}))
+    assert c.stages["tts"].params == {}
+    with pytest.raises(ValueError):
+        config.load_config(conf(tmp, nope={}))
+
+
+def test_schema_roundtrip_and_strictness(tmp_path):
+    t = Transcript(engine_version="0", duration=1, items=[])
+    t.save(tmp_path / "t.json")
+    assert Transcript.load(tmp_path / "t.json") == t and not list(tmp_path.glob("*.tmp"))
+    with pytest.raises(ValidationError):
+        TranslationItem(id="u1", ja="", skip=True, reason="unknown")
+    with pytest.raises(ValidationError):
+        Meta.model_validate({"titel": "typo"})
+    assert Manifest.model_json_schema()
+
+
+def test_schemas_import_is_light():
+    code = "import dub_core.schemas,sys; bad={'torch','numpy','yaml','transformers'}&set(sys.modules); assert not bad, bad"
+    subprocess.run([sys.executable, "-c", code], check=True)

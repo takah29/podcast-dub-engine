@@ -1,0 +1,22 @@
+[project]
+name = "dub-core"
+dynamic = ["version"]
+description = "英語ポッドキャストを日本語音声に変換するバッチエンジン(CLI・schemas・ステージ実行部)"
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2.7", "pyyaml>=6"]
+
+[project.scripts]
+dub = "dub_core.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/dub_core/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dub_core"]
+
+# リポジトリ直下の stages/ と configs/ を wheel / sdist に取り込む(hatch_build.py)
+[tool.hatch.build.hooks.custom]

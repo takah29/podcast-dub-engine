@@ -1,0 +1,110 @@
+"""ステージごとの uv 環境の構築(`dub setup`)。
+
+1ステージ = 1 uv プロジェクトを基本とし、依存が衝突する adapter だけ
+`stages/<stage>/adapters/<adapter>/` に専用の pyproject.toml + uv.lock を持てる。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import subprocess
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from .config import Config
+from .paths import bundle_root, env_root
+
+STAMP = ".dub-ready"
+
+
+class EnvError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class StageEnv:
+    name: str
+    project: Path  # pyproject.toml と uv.lock のある場所
+    path: Path  # 仮想環境の場所
+
+    @property
+    def python(self) -> Path:
+        return self.path / "bin" / "python"
+
+    def lock_digest(self) -> str:
+        h = hashlib.sha256()
+        for f in ("pyproject.toml", "uv.lock"):
+            h.update((self.project / f).read_bytes())
+        return h.hexdigest()
+
+    def ready(self) -> bool:
+        stamp = self.path / STAMP
+        return (
+            self.python.exists()
+            and stamp.exists()
+            and stamp.read_text().strip() == self.lock_digest()
+        )
+
+
+def stage_dir(stage: str) -> Path:
+    return bundle_root() / "stages" / stage
+
+
+def resolve_env(stage: str, adapter: str) -> StageEnv:
+    own = stage_dir(stage) / "adapters" / adapter
+    if (own / "pyproject.toml").is_file():
+        name, project = f"{stage}--{adapter}", own
+    else:
+        name, project = stage, stage_dir(stage)
+    if not (project / "pyproject.toml").is_file():
+        raise EnvError(f"ステージ定義がありません: {project}")
+    return StageEnv(name, project, env_root() / name)
+
+
+def setup_env(env: StageEnv, log=print) -> None:
+    if env.ready():
+        log(f"[setup] {env.name}: 構築済み")
+        return
+    uv = os.environ.get("UV") or shutil.which("uv")
+    if not uv:
+        raise EnvError("uv が見つかりません。https://docs.astral.sh/uv/ から入れてください")
+    log(f"[setup] {env.name}: 構築中 → {env.path}")
+    environ = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "PYTHONPATH")}
+    environ["UV_PROJECT_ENVIRONMENT"] = str(env.path)
+    r = subprocess.run(
+        [uv, "sync", "--frozen", "--no-dev", "--project", str(env.project)], env=environ
+    )
+    if r.returncode != 0:
+        raise EnvError(f"{env.name}: uv sync に失敗しました")
+    _verify(env)
+    (env.path / STAMP).write_text(env.lock_digest() + "\n")
+
+
+def _verify(env: StageEnv) -> None:
+    """GPU の torch を使う環境では、この GPU 用の kernel が入っているかを最初に確かめる。"""
+    conf = tomllib.loads((env.project / "pyproject.toml").read_text("utf-8"))
+    if not conf.get("tool", {}).get("dub", {}).get("cuda_torch"):
+        return
+    code = (
+        "import torch,sys\n"
+        "if not torch.cuda.is_available(): sys.exit('CUDA が使えません')\n"
+        "cap='sm_%d%d'%torch.cuda.get_device_capability(0); arch=torch.cuda.get_arch_list()\n"
+        "print('torch',torch.__version__,'arch',arch)\n"
+        "if cap not in arch: sys.exit(f'{cap} に対応しない torch です: {arch}')\n"
+        "torch.ones(8,device='cuda').sum().item()\n"
+    )
+    r = subprocess.run([str(env.python), "-c", code], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise EnvError(f"{env.name}: torch の確認に失敗しました: {r.stderr.strip()[-500:]}")
+
+
+def setup_all(config: Config, log=print) -> None:
+    done: set[str] = set()
+    for stage, sc in config.stages.items():
+        env = resolve_env(stage, sc.adapter)
+        if env.name not in done:
+            setup_env(env, log)
+            done.add(env.name)

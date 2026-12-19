@@ -1,0 +1,8 @@
+stages:
+  prepare: {adapter: dummy}
+  asr: {adapter: dummy}
+  diarize: {adapter: dummy}
+  refs: {adapter: dummy}
+  translate: {adapter: dummy}
+  tts: {adapter: dummy}
+  assemble: {adapter: dummy}

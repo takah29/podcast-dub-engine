@@ -1,0 +1,177 @@
+"""単語への話者の割り当てと、発話(話者交代の単位)の組み立て。"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from ..schemas import DiarSegment, Turn, Word
+
+BACKCHANNELS = frozenset(
+    [
+        *"yeah yep yes yup right okay ok uh-huh mhm mm-hmm mm hmm hm huh wow oh ah uh um".split(),
+        *"sure exactly totally really nice great cool absolutely definitely gotcha true".split(),
+        *"interesting".split(),
+        *["of course", "i see", "got it", "oh wow", "oh yeah", "yeah yeah", "yeah right"],
+        *["right right", "that's right", "makes sense", "no way", "oh my god", "oh my gosh"],
+        *["oh really", "for sure"],
+    ]
+)
+
+
+@dataclass
+class TurnParams:
+    max_backchannel_words: int = 3  # これ以下の語数で、かつ短ければ相づち
+    max_backchannel_sec: float = 1.0
+    max_gap_sec: float = 2.0  # 同じ話者でもこれ以上黙ったら別の発話にする
+    max_turn_sec: float = 45.0  # 長い独演を、文末でいくつかの発話に分ける長さ
+    backchannels: frozenset[str] = field(default=BACKCHANNELS)
+
+
+def normalize(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s'-]", " ", text.lower()).split())
+
+
+def assign_speakers(words: list[Word], diar: list[DiarSegment]) -> list[Word]:
+    """単語ごとに、重なりが最も長い話者を割り当てる。重ならなければ最も近い区間の話者。"""
+    segs = sorted(diar, key=lambda s: s.start)
+    if not segs:
+        return [w.model_copy(update={"speaker": "S0"}) for w in words]
+    out = []
+    lo = 0
+    longest = max(s.duration for s in segs)
+    for w in sorted(words, key=lambda w: w.start):
+        while lo < len(segs) and segs[lo].start < w.start - longest - 1:
+            lo += 1
+        overlap: dict[str, float] = {}
+        for s in segs[lo:]:
+            if s.start >= w.end:
+                break
+            d = min(s.end, w.end) - max(s.start, w.start)
+            if d > 0:
+                overlap[s.speaker] = overlap.get(s.speaker, 0) + d
+        if overlap:
+            prev = out[-1].speaker if out else None
+            # 同点(重なり発話)なら直前の話者を続ける
+            spk = max(overlap, key=lambda k: (round(overlap[k], 3), k == prev))
+        else:
+            mid = (w.start + w.end) / 2
+            spk = min(segs, key=lambda s: max(s.start - mid, mid - s.end)).speaker
+        out.append(w.model_copy(update={"speaker": spk}))
+    return out
+
+
+def _smooth(words: list[Word]) -> list[Word]:
+    """文の途中で1語だけ話者が変わるのは、話者分離の境界のずれとみなして直す。"""
+    ws = list(words)
+    for i in range(1, len(ws) - 1):
+        a, w, b = ws[i - 1], ws[i], ws[i + 1]
+        if (
+            a.speaker == b.speaker != w.speaker
+            and w.start - a.end < 0.15
+            and b.start - w.end < 0.15
+            and normalize(w.text) not in BACKCHANNELS
+        ):
+            ws[i] = w.model_copy(update={"speaker": a.speaker})
+    # 文頭・文末の1語が隣の話者に付いているずれを直す
+    for i in range(1, len(ws) - 1):
+        a, w, b = ws[i - 1], ws[i], ws[i + 1]
+        if (
+            a.speaker == w.speaker != b.speaker
+            and a.text[-1:] in ".?!"
+            and w.text[-1:] not in ".?!,"
+        ):
+            if b.start - w.end < 0.15 and w.start - a.end > b.start - w.end:
+                ws[i] = w.model_copy(update={"speaker": b.speaker})
+        elif (
+            a.speaker != w.speaker == b.speaker
+            and w.text[-1:] in ".?!"
+            and a.text[-1:] not in ".?!,"
+            and w.start - a.end < 0.15
+            and normalize(w.text) not in BACKCHANNELS
+        ):
+            ws[i] = w.model_copy(update={"speaker": a.speaker})
+    return ws
+
+
+def _make(words: list[Word], kind: str = "speech") -> Turn:
+    return Turn(
+        id="",
+        speaker=words[0].speaker or "S0",
+        start=words[0].start,
+        end=max(w.end for w in words),
+        text=" ".join(w.text.strip() for w in words),
+        words=words,
+        kind=kind,
+    )
+
+
+def is_backchannel(t: Turn, p: TurnParams) -> bool:
+    if normalize(t.text) in p.backchannels:
+        return True
+    short = len(t.words) <= p.max_backchannel_words and t.duration <= p.max_backchannel_sec
+    return short and t.text.rstrip()[-1:] != "?"  # 短い問い返しは会話の一部として残す
+
+
+def _split_long(t: Turn, max_sec: float) -> list[Turn]:
+    out, cur = [], []
+    for w in t.words:
+        cur.append(w)
+        if w.text.rstrip()[-1:] in ".?!" and w.end - cur[0].start >= max_sec:
+            out.append(_make(cur))
+            cur = []
+    if cur:
+        # 端切れは前にくっつける
+        if out and cur[-1].end - cur[0].start < max_sec / 4:
+            out[-1] = _make(out[-1].words + cur)
+        else:
+            out.append(_make(cur))
+    return out
+
+
+def build_turns(words: list[Word], p: TurnParams | None = None) -> list[Turn]:
+    """話者付きの単語列を発話にまとめる。
+
+    ほかの話者の発言の途中に入った短い相づちには backchannel の印を付け、その前後が同じ
+    話者なら1つの発話につなげる。相づちは発話の直後に並べる(時刻は元のまま)。
+    """
+    p = p or TurnParams()
+    runs: list[Turn] = []
+    for w in _smooth(words):
+        if runs and runs[-1].speaker == w.speaker and w.start - runs[-1].end <= p.max_gap_sec:
+            runs[-1] = _make(runs[-1].words + [w])
+        else:
+            runs.append(_make([w]))
+
+    main: list[Turn] = []
+    back: dict[int, list[Turn]] = {}  # main の添字 → その途中の相づち
+    i = 0
+    while i < len(runs):
+        # 相づちが続く範囲を読み飛ばして、前と同じ話者に戻るかを見る
+        j = i
+        while main and j < len(runs) and runs[j].speaker != main[-1].speaker:
+            if not is_backchannel(runs[j], p):
+                break
+            j += 1
+        resumed = (
+            j > i
+            and j < len(runs)
+            and runs[j].speaker == main[-1].speaker
+            and runs[j].start - main[-1].end <= p.max_gap_sec
+        )
+        # 相手が質問した直後の "Yeah." は答えなので、相づちにしない
+        if resumed and main[-1].text.rstrip()[-1:] != "?":
+            back.setdefault(len(main) - 1, []).extend(
+                r.model_copy(update={"kind": "backchannel"}) for r in runs[i:j]
+            )
+            main[-1] = _make(main[-1].words + runs[j].words)
+            i = j + 1
+        else:
+            main.append(runs[i])
+            i += 1
+
+    out: list[Turn] = []
+    for k, t in enumerate(main):
+        parts = _split_long(t, p.max_turn_sec)
+        out += parts + back.get(k, [])
+    return [t.model_copy(update={"id": f"u{n:04d}"}) for n, t in enumerate(out, 1)]
