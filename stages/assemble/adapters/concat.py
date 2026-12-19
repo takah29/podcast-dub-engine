@@ -1,8 +1,10 @@
 """文の音声を発話順に並べ、-16 LUFS の mp3 と transcript.json を書き出す。"""
 
 import json
+import os
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import soundfile as sf
@@ -27,6 +29,30 @@ def smooth_edges(x: np.ndarray, sr: int, fade_in: float = 0.008, fade_out: float
         x[:a] *= np.sin(np.linspace(0, np.pi / 2, a, dtype=np.float32)) ** 2
         x[-b:] *= np.cos(np.linspace(0, np.pi / 2, b, dtype=np.float32)) ** 2
     return x
+
+
+def clean_pauses(x: np.ndarray, sr: int, below: float = -25.0) -> np.ndarray:
+    """静かな所に散らばるプチプチ音(1 ミリ秒ほどの突発)を除く。声の出ている所には触らない。"""
+    h = int(sr * 0.005)
+    n = len(x) // h
+    if n < 40:
+        return x
+    e = 10 * np.log10((x[: n * h].reshape(-1, h) ** 2).mean(1) + 1e-18)
+    pad = np.pad(e, 5, mode="edge")  # 突発音そのものは静かな所とみなせるよう、中央値でならす
+    level = np.median(np.lib.stride_tricks.sliding_window_view(pad, 11), axis=1)
+    quiet = level < np.percentile(e, 80) + below
+    # 声の立ち上がりと余韻に掛からないよう、静かな所の端を 10 ミリ秒ずつ狭める
+    inner = np.lib.stride_tricks.sliding_window_view(np.pad(quiet, 2, mode="edge"), 5).all(1)
+    if not inner.any():
+        return x
+    cmd = ["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(sr), "-ac", "1"]
+    cmd += ["-i", "-", "-af", "adeclick=window=55:overlap=75:arorder=8:threshold=1.5:burst=4"]
+    cmd += ["-f", "f32le", "-"]
+    raw = subprocess.run(cmd, input=x.tobytes(), capture_output=True, check=True).stdout
+    y = np.frombuffer(raw, dtype=np.float32)
+    y = np.pad(y, (0, max(0, len(x) - len(y))))[: len(x)]
+    mix = np.interp(np.arange(len(x)), np.arange(n) * h + h / 2, inner).astype(np.float32)
+    return x * (1 - mix) + y * mix
 
 
 def remove_ticks(x: np.ndarray, sr: int, level: float = -50.0, loudest: float = -30.0):
@@ -76,10 +102,12 @@ class AdapterImpl(Adapter):
         if not segs:
             raise RuntimeError("読み上げた音声が1つもありません")
 
-        audio = {}
-        for s in segs:
+        def load(s) -> np.ndarray:
             x = self._read(ctx.path(s.path), sr, s.tempo * self.p["speed"])
-            audio[s.path] = smooth_edges(remove_ticks(x, sr), sr)
+            return smooth_edges(remove_ticks(clean_pauses(x, sr), sr), sr)
+
+        with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:  # 重い処理は ffmpeg 側
+            audio = dict(zip([s.path for s in segs], pool.map(load, segs), strict=True))
         # 話者ごとの音量差をなくす(文ごとの強弱は残す)
         for spk in {speaker[s.utt_id] for s in segs}:
             paths = [s.path for s in segs if speaker[s.utt_id] == spk]

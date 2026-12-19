@@ -6,3 +6,5 @@ voices:
   soft-male-2: {pitch: 160, about: 少し高めの柔らかい男性の声}
   soft-male-3: {pitch: 182, about: 明るく柔らかい、高めの男性の声}
   soft-female-1: {pitch: 222, about: 低めで落ち着いた柔らかい女性の声}
+  soft-female-2: {pitch: 286, about: 明るく生き生きした、高めの女性の声}
+  soft-female-3: {pitch: 235, about: 落ち着いていて聴きやすい女性の声}

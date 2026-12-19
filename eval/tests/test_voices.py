@@ -90,9 +90,11 @@ def test_bundled_voices_are_complete():
 
 
 def test_presets_go_to_main_speakers_first():
-    presets = {"low": 120, "mid": 160, "high": 200}
+    presets = {"low": 120, "mid": 160, "high": 210}
     got = assign_presets({"A": 125, "B": 122, "C": 210}, {"A": 10, "B": 90, "C": 50}, presets)
     assert got == {"B": "low", "C": "high", "A": "mid"}
+    # 女性の声が1つしか無くても、境目の女性に男性の声は当てない
+    assert assign_presets({"F": 175}, {}, {"man": 182, "woman": 235}) == {"F": "woman"}
     many = assign_presets(dict.fromkeys("ABCDE"), {}, presets)
     assert sorted(list(many.values()).count(p) for p in presets) == [1, 2, 2]
 

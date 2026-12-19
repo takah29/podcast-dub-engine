@@ -44,6 +44,7 @@ VOICE_KEYS = {"preset", "ref", "text", "design", "style"}
 # 音声そのものは変えない設定。文ごとの使い回しの判定には含めない
 NOT_IN_KEY = {"voices", "default_voice", "rate_retry", "rate_band"}
 VOICES_DIR = Path(__file__).resolve().parent.parent / "voices"
+HIGH_SPEAKER, HIGH_PRESET = 170, 200  # これ以上の高さ(Hz)を、高い声の話者 / 高い声の手本とみなす
 PITCH_LIMIT = 0.3  # 手本との高さの隔たり(オクターブ)。これを超えたら、声が崩れたとみなす
 
 
@@ -110,12 +111,19 @@ def load_presets() -> tuple[str, dict[str, dict]]:
 def assign_presets(
     pitches: dict[str, float | None], weight: dict[str, float], presets: dict[str, float]
 ) -> dict[str, str]:
-    """話者に同梱の声を割り当てる。よく話す人から順に、高さの近い、まだ使っていない声を選ぶ。"""
+    """話者に同梱の声を割り当てる。よく話す人から順に、高さの近い、まだ使っていない声を選ぶ。
+
+    低い声(男性に多い)と高い声(女性に多い)は分けて扱う。高さの近さだけで選ぶと、
+    境目のあたりの女性に男性の声が当たる。
+    """
     out: dict[str, str] = {}
     for spk in sorted(pitches, key=lambda s: -weight.get(s, 0)):
         used = list(out.values())
-        few = min(used.count(v) for v in presets)  # 足りなければ、使った回数の少ない声を使い回す
-        free = [v for v in presets if used.count(v) == few]
+        p = pitches[spk]
+        same = [v for v in presets if p and (p >= HIGH_SPEAKER) == (presets[v] >= HIGH_PRESET)]
+        same = same or list(presets)
+        few = min(used.count(v) for v in same)  # 足りなければ、使った回数の少ない声を使い回す
+        free = [v for v in same if used.count(v) == few]
         out[spk] = min(free, key=lambda v: octaves(pitches[spk], presets[v]))
     return out
 

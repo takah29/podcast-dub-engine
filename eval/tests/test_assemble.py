@@ -36,3 +36,14 @@ def test_only_isolated_faint_ticks_are_removed():
     assert abs(concat.remove_ticks(build(faint, 0.15), SR)[at]).max() < 1e-6
     for keep in (build(faint, 0.02), build(tone(0.01, 0.1), 0.15), build(tone(0.1, 0.003), 0.15)):
         assert np.array_equal(concat.remove_ticks(keep, SR), keep)  # 子音・大きい音・長い音
+
+
+def test_crackle_is_removed_only_from_pauses():
+    rng = np.random.default_rng(0)
+    pause = rng.normal(0, 1e-4, int(SR * 0.6)).astype(np.float32)
+    clicks = np.arange(4000, len(pause) - 4000, 2500)
+    pause[clicks] += 0.02
+    x = np.concatenate([tone(1), pause, tone(1)])
+    y = concat.clean_pauses(x, SR)
+    assert abs(y[SR + clicks]).max() < 0.004
+    assert np.array_equal(y[: SR - 500], x[: SR - 500])

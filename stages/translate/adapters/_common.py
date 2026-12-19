@@ -24,6 +24,7 @@ COMMON_DEFAULTS = {
     "retries": 2,
     # 別の ASR の asr.json。食い違う発話では両方を見せて、LLM に正しい方を判断させる
     "alt_asr": None,
+    "review_passes": 2,  # 見直しで問題を探す回数。1回では見逃しがあるので、乱数を変えて繰り返す
     "review": True,  # 訳し終えてから原文と突き合わせ、意味のずれた訳だけを直す
     "fix_source": False,  # 訳す前に、英語の認識誤りを LLM に直させる
 }
@@ -302,17 +303,28 @@ class TranslateAdapter(Adapter):
         校閲は、正しい訳を間違いに変えることもある。直した案を元の訳と並べて別に審査させ、
         並べる順を入れ替えても案の方が良いと判断されたものだけを採用する。
         """
-        plans = self._find_fixes(turns, done, brief)
+        tries = [self._find_fixes(turns, done, brief, n) for n in range(self.p["review_passes"])]
         self.thinking = True  # 審査だけは考えさせる(探す方まで考えさせると、終わらないことがある)
         try:
-            good = self._judge(turns, done, plans, brief)
+            fixed: set[str] = set()
+            for i, plans in enumerate(tries):
+                old = [p.items() for p in tries[:i]]
+                # 直し終えた発話と、前の回と同じ案は、審査しない
+                plans = {
+                    k: v
+                    for k, v in plans.items()
+                    if k not in fixed
+                    and not any(k == a and v[1] == b[1] for o in old for a, b in o)
+                }
+                good = self._judge(turns, done, plans, brief)
+                for k, (problem, ja) in plans.items():
+                    self.ctx.log(f"訳を{'修正' if k in good else '直す案を見送り'}: {k} {problem}")
+                    if k in good:
+                        done[k] = done[k].model_copy(update={"ja": ja})
+                fixed |= good
         finally:
             self.thinking = False
-        for k, (problem, ja) in plans.items():
-            self.ctx.log(f"訳を{'修正' if k in good else '直す案を見送り'}: {k} {problem}")
-            if k in good:
-                done[k] = done[k].model_copy(update={"ja": ja})
-        self.reviewed = len(good)
+        self.reviewed = len(fixed)
 
     def _judge(self, turns, done, plans: dict[str, tuple[str, str]], brief: str) -> set[str]:
         """元の訳と直した案を比べ、どちらの順に並べても案が選ばれた発話の id を返す。"""
@@ -336,7 +348,7 @@ class TranslateAdapter(Adapter):
                     break
         return good
 
-    def _find_fixes(self, turns, done, brief) -> dict[str, tuple[str, str]]:
+    def _find_fixes(self, turns, done, brief, seed: int = 0) -> dict[str, tuple[str, str]]:
         """校閲で見つけた問題と、直した案。"""
         plans: dict[str, tuple[str, str]] = {}
         for window in self._windows(turns):
@@ -368,7 +380,8 @@ class TranslateAdapter(Adapter):
                 targets=lines([t for t in window if t.id in ids]),
             )
             try:
-                found = self._json(P.REVIEW_SYSTEM, user, P.review_schema(ids), check)["fixes"]
+                schema = P.review_schema(ids)
+                found = self._json(P.REVIEW_SYSTEM, user, schema, check, seed * 10)["fixes"]
             except RuntimeError as e:  # 見直しは補助なので、できなければ元の訳のまま進む
                 self.ctx.log(f"見直しを省略: {ids[0]}〜{ids[-1]} {e}")
                 continue
@@ -377,11 +390,11 @@ class TranslateAdapter(Adapter):
                     plans[i["id"]] = (i["problem"], i["ja"])
         return plans
 
-    def _json(self, system: str, user: str, schema: dict, check) -> dict:
+    def _json(self, system: str, user: str, schema: dict, check, seed: int = 0) -> dict:
         """形と内容を確かめ、だめなら指摘を添えて聞き直す。"""
         note, last = "", None
         for n in range(self.p["retries"] + 1):
-            raw = self.ask(system, user + note, schema, seed=n)
+            raw = self.ask(system, user + note, schema, seed=seed + n)
             try:
                 d = json.loads(raw)
                 missing = set(schema["required"]) - set(d)
