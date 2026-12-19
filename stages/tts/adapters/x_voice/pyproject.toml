@@ -7,6 +7,7 @@ dependencies = ["pydantic>=2.7", "x-voice", "torch==2.8.*", "torchaudio==2.8.*",
 [tool.uv]
 package = false
 environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+constraint-dependencies = ["pyarrow<21"]  # 新しい版は NumPy 2 が要る(deepfilternet は NumPy 1)
 # pyopenjtalk-plus と同じ場所に入って壊し合うので、入れない
 override-dependencies = ["pyopenjtalk; sys_platform == 'never'"]
 
