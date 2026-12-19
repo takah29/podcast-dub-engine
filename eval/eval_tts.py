@@ -2,6 +2,7 @@
 
 cd eval && uv run python eval_tts.py run [候補 …] [@回 …]
 cd eval && uv run python eval_tts.py score     # 話者類似度、UTMOSv2 など
+cd eval && uv run python eval_tts.py preview 候補 [回]   # 会話の順につないだ試聴用の音声を preview/ に作る
 cd eval && uv run python eval_tts.py listen    # 候補名を伏せた聞き比べ用の音声を listen/ に作る
 """
 
@@ -96,6 +97,15 @@ def score() -> None:
     print(json.dumps(out, ensure_ascii=False, indent=1))
 
 
+def preview(name: str, ep: str = LISTEN_EPISODE) -> None:
+    work, dst = RUNS / "tts" / name / ep, ROOT / "preview"
+    order = {t.id: i for i, t in enumerate(Turns.load(work / "turns.json").turns)}
+    segs = sorted(Qc.load(work / "qc.json").segments, key=lambda s: (order[s.utt_id], s.index))
+    dst.mkdir(exist_ok=True)
+    _encode([work / s.path for s in segs], dst / f"{name}_{ep}.mp3")
+    print(dst / f"{name}_{ep}.mp3")
+
+
 def listen() -> None:
     dst, rng = ROOT / "listen", random.Random()
     names = [
@@ -145,4 +155,9 @@ def _encode(files: list, dst) -> None:
 
 
 if __name__ == "__main__":
-    {"run": lambda: run(sys.argv[2:]), "score": score, "listen": listen}[sys.argv[1]]()
+    {
+        "run": lambda: run(sys.argv[2:]),
+        "score": score,
+        "listen": listen,
+        "preview": lambda: preview(*sys.argv[2:]),
+    }[sys.argv[1]]()
