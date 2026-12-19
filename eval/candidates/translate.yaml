@@ -27,3 +27,13 @@ plamo-8b@official:
   adapter: plamo
   params: *gemma
   source: official
+plamo-8b+polish:
+  adapter: plamo
+  params: {<<: *gemma, polish: true}
+# 31B は Q3_K_M でも 15.9GB あり、VRAM 16GB では一部の層を CPU で動かす(llama.cpp が自動で分ける)
+plamo-31b:
+  adapter: plamo
+  params: &plamo31 {<<: *gemma, plamo_repo: pfnet/plamo-3-translate-31b-GGUF, plamo_file: plamo-3-translate-31b-Q3_K_M.gguf, plamo_ctx: 8192}
+plamo-31b+polish:
+  adapter: plamo
+  params: {<<: *plamo31, polish: true}
