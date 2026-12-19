@@ -8,7 +8,7 @@ from pathlib import Path
 
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 
-KEEP_SUFFIX = {".py", ".toml", ".lock", ".yaml", ".yml", ".json", ".txt", ".md", ".patch"}
+KEEP_SUFFIX = {".py", ".toml", ".lock", ".yaml", ".yml", ".json", ".txt", ".md", ".patch", ".flac"}
 SKIP_DIRS = {".venv", "__pycache__", ".pytest_cache", ".ruff_cache"}
 
 

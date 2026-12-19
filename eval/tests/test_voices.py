@@ -9,7 +9,15 @@ import pytest
 import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "stages" / "tts"))
-from adapters._common import COMMON_DEFAULTS, TtsAdapter
+from adapters._common import (
+    COMMON_DEFAULTS,
+    VOICES_DIR,
+    TtsAdapter,
+    assign_presets,
+    load_presets,
+)
+from dub_core.schemas import Ref
+from dub_core.stagelib.pitch import median_pitch, octaves
 
 NAMES = {"S1": "Alex Host", "S2": ""}
 
@@ -71,3 +79,38 @@ def test_designed_voice_is_reused(tmp_path):
     assert first.path == again.path and a.made == 1
     with pytest.raises(ValueError):
         make(Fake, tmp_path / "b", {})._voice_ref("S1", {"design": "x"})
+
+
+def test_bundled_voices_are_complete():
+    text, voices = load_presets()
+    assert text and voices
+    for name, v in voices.items():
+        assert 5 <= sf.info(VOICES_DIR / f"{name}.flac").duration <= 20
+        assert v["pitch"] > 0
+
+
+def test_presets_go_to_main_speakers_first():
+    presets = {"low": 120, "mid": 160, "high": 200}
+    got = assign_presets({"A": 125, "B": 122, "C": 210}, {"A": 10, "B": 90, "C": 50}, presets)
+    assert got == {"B": "low", "C": "high", "A": "mid"}
+    many = assign_presets(dict.fromkeys("ABCDE"), {}, presets)
+    assert sorted(list(many.values()).count(p) for p in presets) == [1, 2, 2]
+
+
+def test_named_speaker_keeps_voice_next_time(tmp_path):
+    refs = {"S1": Ref(speaker="S1"), "S2": Ref(speaker="S2")}
+    (tmp_path / "show").mkdir()
+    first: dict = {}
+    make(Fake, tmp_path, {})._fill_presets(first, refs, NAMES, {"S1": 5, "S2": 1})
+    again: dict = {}
+    swapped = {"S2": "Alex Host"}
+    make(Fake, tmp_path, {})._fill_presets(again, refs, swapped, {"S1": 5, "S2": 1})
+    assert again["S2"]["preset"] == first["S1"]["preset"] != again["S1"]["preset"]
+
+
+@pytest.mark.parametrize("hz", [90, 130, 200, 320])
+def test_median_pitch_of_voice_like_sound(hz):
+    t = np.arange(48000 * 2) / 48000
+    x = sum(np.sin(2 * np.pi * hz * k * t) / k for k in range(1, 12))
+    assert octaves(median_pitch(x, 48000), hz) < 0.05
+    assert median_pitch(np.random.default_rng(0).normal(size=48000), 48000) is None

@@ -99,6 +99,10 @@ class AdapterImpl(OpenAICompat):
     }
     server: LlamaServer | None = None
 
+    def fetch(self, log) -> None:
+        install(log)
+        hf_hub_download(self.p["repo"], self.p["file"])
+
     def start(self, ctx: StageContext) -> str:
         p = self.p
         self.server = LlamaServer(ctx, p["repo"], p["file"], p["ctx_size"], p["extra_args"])

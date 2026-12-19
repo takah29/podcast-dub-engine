@@ -3,6 +3,7 @@
 import torch
 from dub_core.schemas import DiarSegment
 from dub_core.stage_api import StageContext
+from huggingface_hub import hf_hub_download
 from nemo.collections.asr.models import SortformerEncLabelModel
 
 from ._common import TURN_DEFAULTS, DiarizeAdapter
@@ -19,6 +20,10 @@ class AdapterImpl(DiarizeAdapter):
         "update_period": 300,
         "cache_len": None,  # None ならモデルの既定値
     }
+
+    def fetch(self, log) -> None:
+        repo = self.p["model"]
+        hf_hub_download(repo, f"{repo.split('/')[-1]}.nemo")
 
     def diarize(self, ctx: StageContext) -> tuple[str, list[DiarSegment]]:
         model = SortformerEncLabelModel.from_pretrained(self.p["model"]).eval().cuda()

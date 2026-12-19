@@ -28,7 +28,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--version", action="version", version=f"dub {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True, parser_class=Parser)
 
-    s = sub.add_parser("setup", help="ステージごとの uv 環境を構築する(構築済みなら何もしない)")
+    s = sub.add_parser("setup", help="実行に必要な環境とモデルを揃える(揃っていれば確認だけ)")
+    s.add_argument(
+        "--no-models", action="store_true", help="モデルは取得しない(初回の実行時に取得)"
+    )
     s.add_argument("--config", type=Path, help="使う adapter を変える設定 (YAML)")
 
     def common(p):
@@ -75,7 +78,7 @@ def run(argv: list[str] | None = None) -> int:
         config = load_config(a.config)
         if a.cmd == "setup":
             with run_lock(wait=True):
-                setup_all(config)
+                setup_all(config, models=not a.no_models)
             return EXIT_OK
 
         names = [a.name] if a.cmd == "stage" else a.force

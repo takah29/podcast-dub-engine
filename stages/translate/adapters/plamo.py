@@ -10,6 +10,7 @@ import urllib.request
 
 from dub_core.schemas import SpeakerStyle, TranslationItem, Turn
 from dub_core.stagelib.jatext import finish, spoken_form
+from huggingface_hub import hf_hub_download
 
 from .llama_cpp import AdapterImpl as LlamaCpp
 from .llama_cpp import LlamaServer
@@ -46,6 +47,10 @@ class AdapterImpl(LlamaCpp):
         "form": "polite",  # polite / plain / 空(モデルに任せる)
         "polish": False,
     }
+
+    def fetch(self, log) -> None:
+        super().fetch(log)
+        hf_hub_download(self.p["plamo_repo"], self.p["plamo_file"])
 
     def model_name(self, started: str) -> str:
         how = "下調べと仕上げ" if self.p["polish"] else "下調べ"

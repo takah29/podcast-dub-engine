@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -119,10 +120,25 @@ def _verify(env: StageEnv) -> None:
         raise EnvError(f"{env.name}: torch の確認に失敗しました: {r.stderr.strip()[-500:]}")
 
 
-def setup_all(config: Config, log=print) -> None:
+def fetch_models(stage: str, adapter: str, params: dict, log=print) -> None:
+    """adapter が使うモデルを取得する。取得済みなら、確認だけで終わる。"""
+    env = resolve_env(stage, adapter)
+    boot = Path(__file__).with_name("_stage_boot.py")
+    cmd = [str(env.python), str(boot), "--stage-dir", str(stage_dir(stage)), "--fetch", adapter]
+    r = subprocess.run([*cmd, "--params", json.dumps(params)], env=clean_environ())
+    if r.returncode != 0:
+        raise EnvError(f"{stage} ({adapter}): モデルを取得できませんでした(上のメッセージを参照)")
+
+
+def setup_all(config: Config, log=print, models: bool = True) -> None:
     done: set[str] = set()
     for stage, sc in config.stages.items():
         env = resolve_env(stage, sc.adapter)
         if env.name not in done:
             setup_env(env, log)
             done.add(env.name)
+    if models:
+        for stage, sc in config.stages.items():
+            log(f"[setup] {stage}: モデルを確認中 ({sc.adapter})")
+            fetch_models(stage, sc.adapter, sc.params, log)
+    log("[setup] 準備が終わりました")

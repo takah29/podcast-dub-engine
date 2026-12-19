@@ -11,10 +11,12 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 import soxr
+import yaml
 from dub_core.schemas import Qc, Ref, Refs, Translation, TtsSegment, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.cer import missing_numbers, reading_cer
 from dub_core.stagelib.jatext import kanji_numbers, split_sentences
+from dub_core.stagelib.pitch import median_pitch, octaves
 from dub_core.stagelib.tempo import medians, rate, tempo
 
 COMMON_DEFAULTS = {
@@ -29,11 +31,19 @@ COMMON_DEFAULTS = {
     "rate_retry": 0.35,  # 話者の普段の速さからこの割合より外れた文は作り直す。0 なら見ない
     "rate_band": 0.13,  # 残ったムラは、この割合に収まるように伸び縮みさせる。0 ならしない
     # 話者の名前か記号(S1 など)→ 声の指定。書いていない話者は、元の音声から選んだ手本を使う。
-    #   ref: 手本にする音声ファイル(5〜20 秒)、text: その書き起こし、
-    #   design: 声の説明(ref の代わり)、style: 話し方の指示
+    #   preset: 同梱の声の名前(stages/tts/voices/)
+    #   ref: 手本にする音声ファイル(5〜20 秒)、text: その書き起こし
+    #   design: 声の説明、style: 話し方の指示(preset / ref / design と併用できる)
     "voices": {},
+    # 指定のない話者の声。preset = 同梱の声から、元の声と高さの近いものを割り当てる。
+    # clone = 元の話者の声を複製する
+    "default_voice": "clone",
 }
-VOICE_KEYS = {"ref", "text", "design", "style"}
+VOICE_KEYS = {"preset", "ref", "text", "design", "style"}
+# 音声そのものは変えない設定。文ごとの使い回しの判定には含めない
+NOT_IN_KEY = {"voices", "default_voice", "rate_retry", "rate_band"}
+VOICES_DIR = Path(__file__).resolve().parent.parent / "voices"
+PITCH_LIMIT = 0.3  # 手本との高さの隔たり(オクターブ)。これを超えたら、声が崩れたとみなす
 
 
 # 声の説明から作る手本に読ませる文
@@ -90,8 +100,32 @@ class Judge:
         return "".join(s.text for s in segs).strip()
 
 
+def load_presets() -> tuple[str, dict[str, dict]]:
+    """同梱の声。(読んでいる文, 名前 → 高さなど)"""
+    d = yaml.safe_load((VOICES_DIR / "voices.yaml").read_text("utf-8"))
+    return d["text"], d["voices"]
+
+
+def assign_presets(
+    pitches: dict[str, float | None], weight: dict[str, float], presets: dict[str, float]
+) -> dict[str, str]:
+    """話者に同梱の声を割り当てる。よく話す人から順に、高さの近い、まだ使っていない声を選ぶ。"""
+    out: dict[str, str] = {}
+    for spk in sorted(pitches, key=lambda s: -weight.get(s, 0)):
+        used = list(out.values())
+        few = min(used.count(v) for v in presets)  # 足りなければ、使った回数の少ない声を使い回す
+        free = [v for v in presets if used.count(v) == few]
+        out[spk] = min(free, key=lambda v: octaves(pitches[spk], presets[v]))
+    return out
+
+
 class TtsAdapter(Adapter):
     STYLE = False  # 話し方の指示を文で受け取れるか
+
+    def fetch(self, log) -> None:
+        from faster_whisper import download_model
+
+        download_model(self.p["judge"])
 
     @abstractmethod
     def load(self, ctx: StageContext) -> str:
@@ -119,8 +153,11 @@ class TtsAdapter(Adapter):
         for k, v in out.items():
             if bad := v.keys() - VOICE_KEYS:
                 raise ValueError(f"{k} の声の指定に未知のキーがあります: {sorted(bad)}")
-            if v.get("ref") and v.get("design"):
-                raise ValueError(f"{k} の声の指定で、ref と design は同時に使えません")
+            if sum(bool(v.get(x)) for x in ("preset", "ref", "design")) > 1:
+                raise ValueError(f"{k} の声は、preset / ref / design のどれか1つで指定してください")
+            if v.get("preset") and v["preset"] not in load_presets()[1]:
+                names = ", ".join(load_presets()[1])
+                raise ValueError(f"同梱の声に {v['preset']} はありません({names})")
             if v.get("style") and not self.STYLE:
                 raise ValueError(
                     f"{type(self).__module__} は、話し方の指示 (style) に対応していません"
@@ -129,6 +166,11 @@ class TtsAdapter(Adapter):
 
     def _voice_ref(self, spk: str, v: dict) -> Ref:
         """指定された声の手本を番組のフォルダに置く。同じ指定なら、次の回も同じ声になる。"""
+        if v.get("preset"):
+            src = VOICES_DIR / f"{v['preset']}.flac"
+            return Ref(
+                speaker=spk, path=str(src), text=load_presets()[0], duration=sf.info(src).duration
+            )
         if v.get("ref"):
             src = Path(v["ref"]).expanduser()
             if not src.is_absolute():
@@ -151,15 +193,59 @@ class TtsAdapter(Adapter):
             sf.write(dst, x / max(float(np.abs(x).max()), 1e-6) * 0.9, sr)
         return Ref(speaker=spk, path=str(dst), text=text, duration=sf.info(dst).duration)
 
+    def _fill_presets(self, voices: dict, refs: dict[str, Ref], names: dict, weight: dict) -> None:
+        """声の指定がない話者に、同梱の声を割り当てる。名前の分かる話者は、次の回も同じ声にする。"""
+        presets = {k: v["pitch"] for k, v in load_presets()[1].items()}
+        path = self.ctx.show_dir / "voices.yaml"
+        saved = (yaml.safe_load(path.read_text("utf-8")) if path.exists() else None) or {}
+        rest = []
+        for spk in refs:
+            v = voices.setdefault(spk, {})
+            if v.get("preset") or v.get("ref") or v.get("design"):
+                continue
+            if saved.get(names.get(spk)) in presets:
+                v["preset"] = saved[names[spk]]
+            else:
+                rest.append(spk)
+        taken = {v.get("preset") for v in voices.values()}
+        free = {k: p for k, p in presets.items() if k not in taken} or presets
+        pitches = {}
+        for spk in rest:
+            x = None
+            if refs[spk].path:
+                x, sr = sf.read(self.ctx.path(refs[spk].path), dtype="float32", always_2d=True)
+            pitches[spk] = None if x is None else median_pitch(x.mean(1), sr)
+        for spk, name in assign_presets(pitches, weight, free).items():
+            voices[spk]["preset"] = name
+            if names.get(spk):
+                saved[names[spk]] = name
+        if rest:
+            text = yaml.safe_dump(saved, allow_unicode=True, sort_keys=False)
+            path.write_text(
+                "# 話者ごとの声。書き換えると、次の回からその声になる\n" + text, "utf-8"
+            )
+        for spk in refs:
+            if v := voices[spk].get("preset"):
+                self.ctx.log(f"{names.get(spk) or spk} の声: {v}")
+
     def run(self, ctx: StageContext) -> None:
         self.ctx = ctx
         speaker = {t.id: t.speaker for t in Turns.load(ctx.path("turns.json")).turns}
         refs = {r.speaker: r for r in Refs.load(ctx.path("refs.json")).refs}
         tr = Translation.load(ctx.path("translation.json"))
-        voices = self._voices(sorted(refs), {s.speaker: s.name for s in tr.speakers if s.name})
+        names = {s.speaker: s.name for s in tr.speakers if s.name}
+        weight: dict[str, float] = {}
+        for it in tr.items:
+            if not it.skip:
+                weight[speaker[it.id]] = weight.get(speaker[it.id], 0) + len(it.ja)
+        refs = {k: r for k, r in refs.items() if k in weight}
+        voices = self._voices(sorted(refs), names)
+        if self.p["default_voice"] == "preset":
+            self._fill_presets(voices, refs, names, weight)
+        self.pitch: dict[Path, float | None] = {}
         self.name = name = self.load(ctx)
         for spk, v in voices.items():
-            if v.get("ref") or v.get("design"):
+            if v.get("preset") or v.get("ref") or v.get("design"):
                 refs[spk] = self._voice_ref(spk, v)
         jobs = [
             Job(
@@ -220,7 +306,7 @@ class TtsAdapter(Adapter):
 
     def _key(self, name: str, job: Job) -> str:
         ref = self.ctx.path(job.ref.path).read_bytes() if job.ref.path else b""
-        p = {k: v for k, v in self.p.items() if k not in ("voices", "rate_retry", "rate_band")}
+        p = {k: v for k, v in self.p.items() if k not in NOT_IN_KEY}
         raw = json.dumps([name, job.text, job.ref.text, p], sort_keys=True, ensure_ascii=False)
         raw += job.style
         return hashlib.sha256(raw.encode() + ref).hexdigest()
@@ -265,9 +351,13 @@ class TtsAdapter(Adapter):
             raise RuntimeError(f"{job.ref.speaker} の手本音声がありません(標準音声は未実装)")
         dst, tmp = self.ctx.path(rel), self.ctx.path("tts", "_try.wav")
         spoken = replace(job, text=kanji_numbers(job.text)) if self.p["kanji_numbers"] else job
+        ref_path = self.ctx.path(job.ref.path)
+        if ref_path not in self.pitch:
+            x, sr = sf.read(ref_path, dtype="float32", always_2d=True)
+            self.pitch[ref_path] = median_pitch(x.mean(1), sr)
         best: TtsSegment | None = None
         for n in range(self.p["max_retries"] + 1):
-            x, sr = self.synthesize(spoken, self.ctx.path(job.ref.path), seed + n)
+            x, sr = self.synthesize(spoken, ref_path, seed + n)
             x = trim_silence(x, sr)
             sf.write(tmp, x, sr)
             heard = judge.hear(x, sr)
@@ -275,6 +365,10 @@ class TtsAdapter(Adapter):
             if numbers := missing_numbers(job.text, heard):
                 c += 1.0  # 数字の読み違いは、字数が少なくても意味が変わるので不合格にする
                 self.ctx.log(f"{rel}: 数字 {numbers} が聞き取れない")
+            # 声の高さが手本から大きく外れたら、別人の声に聞こえる。短い文は測り違えるので見ない
+            drift = octaves(median_pitch(x, sr), self.pitch[ref_path]) if len(x) > 1.5 * sr else 0.0
+            if drift > PITCH_LIMIT:
+                c += min(drift, 1.0) / 2
             if best is None or c < best.cer:
                 tmp.replace(dst)
                 best = TtsSegment(

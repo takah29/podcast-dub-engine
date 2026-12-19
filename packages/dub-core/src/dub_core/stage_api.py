@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import json
 import sys
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -39,6 +40,9 @@ class Adapter(ABC):
             raise ValueError(f"{type(self).__name__}: 未知のパラメータ {sorted(unknown)}")
         self.p = {**self.DEFAULTS, **params}
 
+    def fetch(self, log) -> None:
+        """使うモデルをダウンロードしておく(`dub setup` が呼ぶ)。モデルを使わないなら何もしない。"""
+
     @abstractmethod
     def run(self, ctx: StageContext) -> None:
         """入力ファイルを読み、出力ファイルを書く。記録したい値は ctx.result に入れる。"""
@@ -47,10 +51,16 @@ class Adapter(ABC):
 def main(argv: list[str]) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage-dir", required=True)
-    ap.add_argument("--request", required=True)
-    ap.add_argument("--result", required=True)
+    ap.add_argument("--request")
+    ap.add_argument("--result")
+    ap.add_argument("--fetch", metavar="ADAPTER", help="モデルの取得だけを行う")
+    ap.add_argument("--params", default="{}")
     a = ap.parse_args(argv)
     sys.path.insert(0, a.stage_dir)
+    if a.fetch:
+        mod = importlib.import_module(f"adapters.{a.fetch}")
+        mod.AdapterImpl(json.loads(a.params)).fetch(lambda m: print(f"[setup] {m}", flush=True))
+        return
     req = StageRequest.load(a.request)
     mod = importlib.import_module(f"adapters.{req.adapter}")
     ctx = StageContext(req)

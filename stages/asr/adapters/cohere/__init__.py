@@ -4,6 +4,7 @@ import numpy as np
 import torch
 from dub_core.schemas import Word
 from dub_core.stage_api import StageContext
+from huggingface_hub import snapshot_download
 from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
 from .._common import SR, ChunkedAsr
@@ -11,6 +12,9 @@ from .._common import SR, ChunkedAsr
 
 class AdapterImpl(ChunkedAsr):
     DEFAULTS = {"model": "CohereLabs/cohere-transcribe-2.0"}
+
+    def fetch(self, log) -> None:
+        snapshot_download(self.p["model"])
 
     def load(self, ctx: StageContext) -> str:
         self.proc = AutoProcessor.from_pretrained(self.p["model"])

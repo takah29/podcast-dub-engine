@@ -87,6 +87,18 @@ def test_run_then_skip_then_partial_rerun(dummy, capsys):
     assert capsys.readouterr().out.count("スキップ") == 4
 
 
+def test_setup_fetches_models_unless_told_not_to(dummy, capfd):
+    _, _, root = dummy
+    f = root / "stages/tts/adapters/dummy.py"
+    f.write_text(
+        f.read_text() + "\n    def fetch(self, log):\n        log('got ' + self.p['text'])\n"
+    )
+    assert cli.run(["setup", "--no-models"]) == 0 and "got x" not in capfd.readouterr().out
+    assert cli.run(["setup"]) == 0 and "got x" in capfd.readouterr().out
+    f.write_text(f.read_text().replace("log('got '", "raise OSError('net'"))
+    assert cli.run(["setup"]) == 1
+
+
 def test_failure_then_resume(dummy, capsys):
     tmp, audio, _ = dummy
     work = tmp / "w"

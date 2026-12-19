@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from dub_core.stage_api import StageContext
+from huggingface_hub import snapshot_download
 from voxcpm import VoxCPM
 
 from .._common import COMMON_DEFAULTS, DESIGN_TEXT, Job, TtsAdapter, max_seconds
@@ -21,6 +22,10 @@ class AdapterImpl(TtsAdapter):
         "cfg_value": 2.0,
         "timesteps": 10,
     }
+
+    def fetch(self, log) -> None:
+        super().fetch(log)
+        snapshot_download(self.p["model"])
 
     def load(self, ctx: StageContext) -> str:
         self.model = VoxCPM.from_pretrained(self.p["model"], load_denoiser=False)

@@ -134,6 +134,8 @@ eval/listen/*
 *.mp3
 *.m4a
 *.flac
+# 同梱する声(実在の人の声ではない合成音声)だけは例外
+!stages/tts/voices/*.flac
 *.ogg
 *.opus
 transcript?raw.txt
@@ -152,3 +154,4 @@ work/
 # 作業文書(設計・進捗・評価レポート)はリポジトリに置かない
 eval/data/
 eval/report*.md
+eval/external/
