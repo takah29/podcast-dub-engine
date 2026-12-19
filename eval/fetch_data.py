@@ -1,7 +1,7 @@
 """評価用の回の音声と show notes を、各番組の RSS から eval/data/<show>/<episode>/ に取得する。
 
-公式文字起こしは、BBC はページから取得する。NPR と Marketplace は自動取得を拒否するので、
-ブラウザで開いて本文を `transcript_raw.txt` に保存してもらう(無ければその旨を表示する)。
+公式文字起こしは、BBC はページから取得する。NPR は自動取得を拒否するので、ブラウザで開いて
+本文を `transcript_raw.txt` に保存しておく。Marketplace Tech には公式の文字起こしが無い。
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ FEEDS = {
 # (番組, 配信日, 文字起こしページ)
 EPISODES = [
     ("indicator", "2026-12-18", "https://www.npr.org/transcripts/nx-s1-6083959"),
-    ("indicator", "2026-12-03", "https://www.npr.org/transcripts/nx-s1-6058254"),
+    ("indicator", "2026-12-02", "https://www.npr.org/transcripts/nx-s1-6060852"),
     ("indicator", "2026-12-01", "https://www.npr.org/transcripts/nx-s1-6059392"),
     ("marketplace-tech", "2026-12-16", None),
     ("marketplace-tech", "2026-12-07", None),

@@ -52,8 +52,10 @@ def assign_speakers(words: list[Word], diar: list[DiarSegment]) -> list[Word]:
                 overlap[s.speaker] = overlap.get(s.speaker, 0) + d
         if overlap:
             prev = out[-1].speaker if out else None
-            # 同点(重なり発話)なら直前の話者を続ける
-            spk = max(overlap, key=lambda k: (round(overlap[k], 3), k == prev))
+            spk = max(overlap, key=overlap.get)
+            # 声が重なっている所では、話し続けている人の言葉とみなす(割り込みは短い相づちが多い)
+            if overlap.get(prev, 0) >= 0.5 * (w.end - w.start):
+                spk = prev
         else:
             mid = (w.start + w.end) / 2
             spk = min(segs, key=lambda s: max(s.start - mid, mid - s.end)).speaker
@@ -79,10 +81,11 @@ def _smooth(words: list[Word]) -> list[Word]:
         if (
             a.speaker == w.speaker != b.speaker
             and a.text[-1:] in ".?!"
-            and w.text[-1:] not in ".?!,"
+            and w.text[-1:] not in ".?!"
+            and b.start - w.end < 0.15
+            and w.start - a.end > b.start - w.end
         ):
-            if b.start - w.end < 0.15 and w.start - a.end > b.start - w.end:
-                ws[i] = w.model_copy(update={"speaker": b.speaker})
+            ws[i] = w.model_copy(update={"speaker": b.speaker})
         elif (
             a.speaker != w.speaker == b.speaker
             and w.text[-1:] in ".?!"

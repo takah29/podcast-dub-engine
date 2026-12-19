@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
+import soxr
 from dub_core.schemas import Qc, Ref, Refs, Translation, TtsSegment, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.cer import reading_cer
@@ -55,9 +56,10 @@ class Judge:
         self.name = f"faster-whisper {model}"
         self.model = WhisperModel(model, device="cuda", compute_type="int8_float16")
 
-    def hear(self, path: Path) -> str:
+    def hear(self, x: np.ndarray, sr: int) -> str:
+        audio = soxr.resample(x, sr, 16000).astype(np.float32)
         segs, _ = self.model.transcribe(
-            str(path), language="ja", beam_size=5, condition_on_previous_text=False
+            audio, language="ja", beam_size=5, condition_on_previous_text=False
         )
         return "".join(s.text for s in segs).strip()
 
@@ -139,7 +141,7 @@ class TtsAdapter(Adapter):
             x, sr = self.synthesize(job, self.ctx.path(job.ref.path), self.p["seed"] + n)
             x = trim_silence(x, sr)
             sf.write(tmp, x, sr)
-            heard = judge.hear(tmp)
+            heard = judge.hear(x, sr)
             c = reading_cer(job.text, heard)
             if best is None or c < best.cer:
                 tmp.replace(dst)

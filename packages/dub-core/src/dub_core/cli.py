@@ -69,6 +69,8 @@ def run(argv: list[str] | None = None) -> int:
         raise KeyboardInterrupt  # ステージのプロセスを止めてから終わるため
 
     signal.signal(signal.SIGTERM, on_term)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)  # パイプ越しでも進捗をすぐ出す
     try:
         config = load_config(a.config)
         if a.cmd == "setup":

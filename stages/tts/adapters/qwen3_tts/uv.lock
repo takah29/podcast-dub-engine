@@ -199,6 +199,7 @@ dependencies = [
     { name = "pyopenjtalk-plus" },
     { name = "qwen-tts" },
     { name = "soundfile" },
+    { name = "soxr" },
     { name = "torch" },
     { name = "torchaudio" },
 ]
@@ -211,6 +212,7 @@ requires-dist = [
     { name = "pyopenjtalk-plus" },
     { name = "qwen-tts", specifier = "==0.1.1" },
     { name = "soundfile" },
+    { name = "soxr" },
     { name = "torch", specifier = "==2.8.*", index = "https://download.pytorch.org/whl/cu128" },
     { name = "torchaudio", specifier = "==2.8.*", index = "https://download.pytorch.org/whl/cu128" },
 ]

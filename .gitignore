@@ -136,7 +136,7 @@ eval/listen/*
 *.flac
 *.ogg
 *.opus
-transcript_raw.txt
+transcript?raw.txt
 transcript.json
 asr.json
 turns.json

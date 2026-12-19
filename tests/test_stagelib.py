@@ -55,6 +55,24 @@ def test_assign_speakers_by_overlap_then_nearest():
     assert [w.speaker for w in assign_speakers(ws, diar)] == ["A", "B", "B"]
 
 
+def test_overlapped_words_stay_with_the_continuing_speaker():
+    diar = [DiarSegment(start=0, end=3, speaker="A"), DiarSegment(start=1, end=1.8, speaker="B")]
+    ws = [Word(text="w", start=s, end=s + 0.35) for s in (0.5, 1.05, 1.4, 2.0)]
+    assert [w.speaker for w in assign_speakers(ws, diar)] == ["A"] * 4
+
+
+def test_first_word_of_reply_moves_to_the_next_speaker():
+    script = [
+        ("It", 0.0, 0.2, "A"),
+        ("closed.", 0.2, 0.6, "A"),
+        ("Oh,", 1.2, 1.4, "A"),
+        ("that's", 1.42, 1.6, "B"),
+        ("terrible.", 1.6, 2.0, "B"),
+    ]
+    ts = build_turns([Word(text=t, start=a, end=b, speaker=s) for t, a, b, s in script])
+    assert [t.text for t in ts] == ["It closed.", "Oh, that's terrible."]
+
+
 def test_chunks_cut_only_in_silence():
     segs = [
         Span(start=0, end=10),
