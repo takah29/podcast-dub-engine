@@ -2,7 +2,7 @@ import pytest
 from dub_core.schemas import DiarSegment, Span, Word
 from dub_core.stagelib.cer import cer, edit_distance, normalize_reading
 from dub_core.stagelib.chunking import speech_chunks
-from dub_core.stagelib.jatext import split_sentences, spoken_form
+from dub_core.stagelib.jatext import kanji_numbers, split_sentences, spoken_form
 from dub_core.stagelib.timeline import Clip, Gaps, layout, utterance_spans
 from dub_core.stagelib.turns import TurnParams, assign_speakers, build_turns
 
@@ -137,3 +137,20 @@ def test_spoken_form():
     assert spoken_form("$500万、約20%増") == "500万ドル、約20パーセント増"
     assert spoken_form("$1,200と£3.5") == "1,200ドルと3.5ポンド"
     assert spoken_form("国内総生産(GDP)が") == "国内総生産が"
+
+
+def test_kanji_numbers():
+    cases = {
+        "14パーセント": "十四パーセント",
+        "5年、200個": "五年、二百個",
+        "3,000ドルと1万5000円": "三千ドルと一万五千円",
+        "2026年": "二千二十六年",
+        "10000と10005": "一万と一万五",
+        "10000000": "一千万",
+        "2.5倍、0.5": "二点五倍、零点五",
+        "007": "〇〇七",
+        "１５人": "十五人",
+        "1111": "千百十一",
+    }
+    for src, want in cases.items():
+        assert kanji_numbers(src) == want

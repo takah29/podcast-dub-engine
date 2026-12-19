@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from abc import abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -14,7 +14,7 @@ import soxr
 from dub_core.schemas import Qc, Ref, Refs, Translation, TtsSegment, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.cer import missing_numbers, reading_cer
-from dub_core.stagelib.jatext import split_sentences
+from dub_core.stagelib.jatext import kanji_numbers, split_sentences
 
 COMMON_DEFAULTS = {
     "max_chars": 80,
@@ -22,6 +22,7 @@ COMMON_DEFAULTS = {
     "cer_threshold": 0.15,
     "cer_target": 0.05,  # これ以下なら、作り直しても良くならないとみなす
     "max_retries": 2,
+    "kanji_numbers": True,  # 算用数字を漢数字にしてから読ませる
     "judge": "large-v3",  # 判定用 ASR。全候補の評価で同じものを使い続ける
     "seed": 0,
 }
@@ -137,9 +138,10 @@ class TtsAdapter(Adapter):
         if not job.ref.path:
             raise RuntimeError(f"{job.ref.speaker} の手本音声がありません(標準音声は未実装)")
         dst, tmp = self.ctx.path(rel), self.ctx.path("tts", "_try.wav")
+        spoken = replace(job, text=kanji_numbers(job.text)) if self.p["kanji_numbers"] else job
         best: TtsSegment | None = None
         for n in range(self.p["max_retries"] + 1):
-            x, sr = self.synthesize(job, self.ctx.path(job.ref.path), self.p["seed"] + n)
+            x, sr = self.synthesize(spoken, self.ctx.path(job.ref.path), self.p["seed"] + n)
             x = trim_silence(x, sr)
             sf.write(tmp, x, sr)
             heard = judge.hear(x, sr)
