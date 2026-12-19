@@ -60,6 +60,16 @@ def assign_speakers(words: list[Word], diar: list[DiarSegment]) -> list[Word]:
         else:
             mid = (w.start + w.end) / 2
             spk = min(segs, key=lambda s: max(s.start - mid, mid - s.end)).speaker
+        # 話者分離がほとんど拾えなかった "Huh." などの反応は、次に話し始める人のものとみなす
+        if (
+            sum(overlap.values()) < 0.2 * (w.end - w.start)
+            and w.text[-1:] in ".?!"
+            and normalize(w.text) in BACKCHANNELS
+            and (not out or out[-1].text[-1:] in ".?!")
+            and (nxt := next((s for s in segs if s.start >= w.end), None))
+            and nxt.start - w.end < 2.5
+        ):
+            spk = nxt.speaker
         out.append(w.model_copy(update={"speaker": spk}))
     return out
 
@@ -95,7 +105,7 @@ def _smooth(words: list[Word]) -> list[Word]:
             and a.text[-1:] in ".?!"
             and w.text[-1:] not in ".?!"
             and b.start - w.end < 0.15
-            and w.start - a.end > b.start - w.end
+            and normalize(b.text) not in BACKCHANNELS
         ):
             ws[i] = w.model_copy(update={"speaker": b.speaker})
         elif (

@@ -17,8 +17,11 @@ from dub_eval.scorer import rtf
 from dub_eval.wer import Rules, silence_insertions, term_recall, wer
 
 
-def run(only: list[str]) -> None:
-    preps = {ep: prepared(ep) for ep in episodes()}
+def run(args: list[str]) -> None:
+    """引数は候補名か、`@` で始まる回の名前(例: `@6min-english_2026-12-10`)。"""
+    only = [a for a in args if not a.startswith("@")]
+    eps = [a[1:] for a in args if a.startswith("@")]
+    preps = {ep: prepared(ep) for ep in episodes() if not eps or ep_name(ep) in eps}
     for name, conf in candidates("asr").items():
         if only and name not in only:
             continue

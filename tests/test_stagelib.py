@@ -168,3 +168,21 @@ def test_other_hearing():
         "He moved to Sun Valley in May."
     )
     assert other_hearing("Hello.", 100.0, 101.0, alt) is None
+
+
+def test_unheard_reaction_goes_to_the_next_speaker():
+    ws = words([(None, "It is gone. Huh. So it is.")])
+    diar = [
+        DiarSegment(start=0, end=ws[2].end + 0.02, speaker="A"),
+        DiarSegment(start=ws[4].start, end=ws[-1].end, speaker="B"),
+    ]
+    got = assign_speakers(ws, diar)
+    assert [w.speaker for w in got] == ["A"] * 3 + ["B"] * 4
+
+
+def test_first_word_of_a_sentence_follows_the_rest():
+    ts = build_turns(words([("A", "Thanks, Nora. Thanks,"), ("B", "David. See you.")]))
+    assert [(t.speaker, t.text) for t in ts] == [
+        ("A", "Thanks, Nora."),
+        ("B", "Thanks, David. See you."),
+    ]
