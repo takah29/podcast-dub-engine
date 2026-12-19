@@ -3,7 +3,13 @@ from dub_core.schemas import DiarSegment, Span, Turn, Word
 from dub_core.stagelib.asrfix import plausible_fix
 from dub_core.stagelib.cer import cer, cer_with_wildcards, edit_distance, normalize_reading
 from dub_core.stagelib.chunking import speech_chunks
-from dub_core.stagelib.jatext import finish, kanji_numbers, split_sentences, spoken_form
+from dub_core.stagelib.jatext import (
+    finish,
+    kanji_numbers,
+    lost_numbers,
+    split_sentences,
+    spoken_form,
+)
 from dub_core.stagelib.tempo import medians, tempo
 from dub_core.stagelib.timeline import Clip, Gaps, layout, utterance_spans
 from dub_core.stagelib.turns import (
@@ -310,3 +316,12 @@ def test_join_split_ends():
     assert [t.text for t in ts] == ["You are listening to Indicators of the Week.", "", "Hello."]
     assert not join_split_ends(turns("I thought you said fusion. I,", "Right."))
     assert not join_split_ends(turns("So this is the", "That is one theory."))
+
+
+def test_lost_numbers():
+    en = "Dune Part 3, 4.2 on Letterboxd. $300 million, 135-million, about 9% in 2019, $1,011."
+    assert not lost_numbers(en, "デューンのパート3は4.2。3億ドル、9パーセント、2019年、1,011ドル。")
+    assert lost_numbers(en, "デューンは4.2。9パーセント、2019年、1011ドル。") == ["3"]
+    assert not lost_numbers("F150s and COVID-19", "トラックとコロナ")
+    en = "Almost 70% in the 1960s, on 6 Minute English"
+    assert not lost_numbers(en, "60年代には7割近く。シックス・ミニット・イングリッシュで")

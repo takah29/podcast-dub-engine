@@ -11,7 +11,7 @@ import yaml
 from dub_core.schemas import Asr, SpeakerStyle, Translation, TranslationItem, Turn, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.asrfix import plausible_fix
-from dub_core.stagelib.jatext import finish, spoken_form
+from dub_core.stagelib.jatext import finish, lost_numbers, spoken_form
 from dub_core.stagelib.turns import join_split_ends, other_hearing, settle_fragments
 
 from . import _prompts as P
@@ -286,8 +286,12 @@ class TranslateAdapter(Adapter):
                     return f"{i['id']} の訳が空です"
                 if not i["skip"] and (m := re.search(r"[A-Za-z]{2,}", i["ja"])):
                     return f"{i['id']} に英字「{m.group()}」が残っています。読みをカタカナで書いてください"
+            for i in d["items"]:
+                if not i["skip"] and (lost := lost_numbers(english[i["id"]], i["ja"])):
+                    return f"{i['id']} の訳に、原文の数字 {'、'.join(lost)} がありません"
             return None
 
+        english = {t.id: t.text for t in window}
         d = self._json(P.TRANSLATE_SYSTEM, user, P.translate_schema(ids), check)
         for i in d["items"]:
             done[i["id"]] = TranslationItem(
@@ -407,7 +411,7 @@ class TranslateAdapter(Adapter):
             self.repairs += 1
             self.ctx.log(f"聞き直し: {problem}")
             note = f"\n\n前回の出力の問題: {problem}"
-        # 英字が残っただけなら先へ進む(往復チェックで拾える)。形が壊れていれば止める
-        if last is not None and "英字" in problem:
+        # 英字や数字の指摘だけなら先へ進む(意図した言い換えのこともある)。形が壊れていれば止める
+        if last is not None and ("英字" in problem or "原文の数字" in problem):
             return last
         raise RuntimeError(f"翻訳 LLM の出力を直せませんでした: {problem}")

@@ -117,6 +117,44 @@ def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     )
 
 
+_SCALE = r"(?:thousand|million|billion|trillion|[kKmMbB]\b)"
+
+
+def lost_numbers(en: str, ja: str) -> list[str]:
+    """原文に算用数字で書かれていて、訳に出てこない数。
+
+    million などが付く数は、桁の区切りが変わる(300 million → 3億)ので見ない。
+    """
+    have = {n.lstrip("0") for n in re.findall(r"\d+(?:\.\d+)?", _plain_digits(ja))}
+    out = []
+    for m in re.finditer(r"(?<![\w.])\d+(?:,\d{3})*(?:\.\d+)?", en):
+        after = en[m.end() :]
+        n = m.group().replace(",", "").lstrip("0")
+        if not n or len(n.split(".")[0]) > 4 or re.match(rf"[\s-]*{_SCALE}", after):
+            continue
+        same = {n}
+        if re.match(r"%| percent", after) and re.fullmatch(r"\d0", n):  # 70% → 7割
+            same |= {n[0]} if f"{n[0]}割" in _plain_digits(ja) else set()
+        if after.startswith("s") and len(n) == 4:  # 1960s → 60年代
+            same.add(n[2:])
+        if not same & have and not (n in _KATAKANA and _KATAKANA[n] in ja):
+            out.append(m.group())
+    return out
+
+
+_KATAKANA = dict(
+    zip(
+        map(str, range(1, 11)),
+        "ワン ツー スリー フォー ファイブ シックス セブン エイト ナイン テン".split(),
+        strict=True,
+    )
+)
+
+
+def _plain_digits(text: str) -> str:
+    return re.sub(r"(?<=\d),(?=\d)", "", unicodedata.normalize("NFKC", text))
+
+
 def finish(text: str) -> str:
     """文末に句点を補う。無いと TTS の文末の抑揚が不安定になる。"""
     return text if not text or text[-1] in _END + "」』" else text.rstrip("、,. ") + "。"
