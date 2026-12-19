@@ -185,16 +185,6 @@ class TranslateAdapter(Adapter):
             after = turns[a + len(window) :][: self.p["lookahead_turns"]]
             src = {t.id: t for t in window}
 
-            def check(d: dict, src=src) -> str | None:
-                for i in d["fixes"]:
-                    old = src[i["id"]].text
-                    ratio = len(i["text"].split()) / max(len(old.split()), 1)
-                    if not 0.6 <= ratio <= 1.6:
-                        return (
-                            f"{i['id']} の長さが変わりすぎています。誤認識の語だけを直してください"
-                        )
-                return None
-
             user = P.FIX_USER.format(
                 brief=brief,
                 context="\n".join(f"{t.speaker}: {t.text}" for t in before) or "(ここが冒頭)",
@@ -203,8 +193,13 @@ class TranslateAdapter(Adapter):
                     f"[{t.id}] {t.speaker}: {t.text}{self._alt_note(t)}" for t in window
                 ),
             )
-            for i in self._json(P.FIX_SYSTEM, user, P.fix_schema(list(src)), check)["fixes"]:
-                if i["text"].strip() and i["text"] != src[i["id"]].text:
+            for i in self._json(P.FIX_SYSTEM, user, P.fix_schema(list(src)), lambda d: None)[
+                "fixes"
+            ]:
+                old, new = src[i["id"]].text, i["text"].strip()
+                if abs(len(new.split()) - len(old.split())) > max(3, 0.3 * len(old.split())):
+                    self.ctx.log(f"長さが変わりすぎる修正を見送り: {i['id']} {i['what']}")
+                elif new and new != old:
                     self.ctx.log(f"認識誤りを修正: {i['id']} {i['what']}")
                     src[i["id"]].text = i["text"].strip()
                     self.alt.pop(i["id"], None)  # 直した後は見せない
