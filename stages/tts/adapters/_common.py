@@ -49,6 +49,14 @@ def trim_silence(x: np.ndarray, sr: int, pad: float = 0.03) -> np.ndarray:
     return x[max(0, on[0] * n - p) : min(len(x), (on[-1] + 1) * n + p)]
 
 
+def max_seconds(text: str) -> float:
+    """1文の音声の長さの上限。終わりの合図を出さずに生成し続けるモデルを止める。
+
+    自然な日本語は1秒に 4 字以上なので、2.5 字まで遅くても収まるようにする。
+    """
+    return 4.0 + len(text) / 2.5
+
+
 class Judge:
     """固定の判定用日本語 ASR。"""
 

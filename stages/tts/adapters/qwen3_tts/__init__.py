@@ -7,7 +7,7 @@ import torch
 from dub_core.stage_api import StageContext
 from qwen_tts import Qwen3TTSModel
 
-from .._common import COMMON_DEFAULTS, Job, TtsAdapter
+from .._common import COMMON_DEFAULTS, Job, TtsAdapter, max_seconds
 
 
 class AdapterImpl(TtsAdapter):
@@ -37,5 +37,6 @@ class AdapterImpl(TtsAdapter):
             text=job.text,
             language="Japanese",
             voice_clone_prompt=self.prompts[job.ref.speaker],
+            max_new_tokens=int(max_seconds(job.text) * 12.5),  # 1秒 = 12.5 トークン
         )
         return np.asarray(wavs[0], dtype=np.float32), sr
