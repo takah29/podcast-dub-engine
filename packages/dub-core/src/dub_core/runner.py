@@ -172,6 +172,13 @@ class Runner:
                 if not f.exists():
                     raise StageError(f"{sd.name}: 入力がありません: {f}(前のステージが未実行)")
                 parts[str(f.relative_to(self.workdir))] = file_sha256(f)
+        # 声の手本のように、設定に書いたファイルは、中身が変わったときも作り直す
+        for who, v in sorted((sc.params.get("voices") or {}).items()):
+            if ref := (v or {}).get("ref"):
+                f = Path(ref).expanduser()
+                if not f.is_file():
+                    raise StageError(f"{who} の手本の音声がありません: {f}")
+                parts[f"@voice:{who}"] = file_sha256(f)
         return config_hash, digest(parts)
 
     def _outputs_exist(self, sd: StageDef) -> bool:

@@ -25,7 +25,19 @@ COMMON_DEFAULTS = {
     "kanji_numbers": True,  # 算用数字を漢数字にしてから読ませる
     "judge": "large-v3",  # 判定用 ASR。全候補の評価で同じものを使い続ける
     "seed": 0,
+    # 話者の名前か記号(S1 など)→ 声の指定。書いていない話者は、元の音声から選んだ手本を使う。
+    #   ref: 手本にする音声ファイル(5〜20 秒)、text: その書き起こし、
+    #   design: 声の説明(ref の代わり)、style: 話し方の指示
+    "voices": {},
 }
+VOICE_KEYS = {"ref", "text", "design", "style"}
+
+
+# 声の説明から作る手本に読ませる文
+DESIGN_TEXT = (
+    "皆さん、こんにちは。今日は、最近気になったニュースについて、"
+    "ゆっくりお話ししていきたいと思います。"
+)
 
 
 @dataclass
@@ -34,6 +46,7 @@ class Job:
     index: int
     text: str
     ref: Ref
+    style: str = ""
 
 
 def trim_silence(x: np.ndarray, sr: int, pad: float = 0.03) -> np.ndarray:
@@ -75,6 +88,8 @@ class Judge:
 
 
 class TtsAdapter(Adapter):
+    STYLE = False  # 話し方の指示を文で受け取れるか
+
     @abstractmethod
     def load(self, ctx: StageContext) -> str:
         """モデルを読み込み、モデル名を返す。"""
@@ -83,13 +98,75 @@ class TtsAdapter(Adapter):
     def synthesize(self, job: Job, ref_wav: Path, seed: int) -> tuple[np.ndarray, int]:
         """1文を読み上げる。(モノラル波形, サンプルレート)"""
 
+    def design(self, description: str) -> tuple[np.ndarray, int]:
+        """声の説明から手本の音声を作る。対応するモデルだけが実装する。"""
+        raise ValueError(f"{type(self).__module__} は、声の説明 (design) に対応していません")
+
+    def _voices(self, speakers: list[str], names: dict[str, str]) -> dict[str, dict]:
+        """設定の声の指定を、話者の記号ごとにまとめる。"""
+        out, used = {}, set()
+        for spk in speakers:
+            for k in (spk, names.get(spk, "")):
+                if k and k in self.p["voices"]:
+                    out[spk] = self.p["voices"][k] or {}
+                    used.add(k)
+                    break
+        for k in self.p["voices"].keys() - used:
+            self.ctx.log(f"声の指定 {k} に合う話者がいません(話者: {names or speakers})")
+        for k, v in out.items():
+            if bad := v.keys() - VOICE_KEYS:
+                raise ValueError(f"{k} の声の指定に未知のキーがあります: {sorted(bad)}")
+            if v.get("ref") and v.get("design"):
+                raise ValueError(f"{k} の声の指定で、ref と design は同時に使えません")
+            if v.get("style") and not self.STYLE:
+                raise ValueError(
+                    f"{type(self).__module__} は、話し方の指示 (style) に対応していません"
+                )
+        return out
+
+    def _voice_ref(self, spk: str, v: dict) -> Ref:
+        """指定された声の手本を番組のフォルダに置く。同じ指定なら、次の回も同じ声になる。"""
+        if v.get("ref"):
+            src = Path(v["ref"]).expanduser()
+            if not src.is_absolute():
+                raise ValueError(f"手本の音声は絶対パスで指定してください: {src}")
+            x, sr = sf.read(src, dtype="float32", always_2d=True)
+            x, tag = x.mean(1), hashlib.sha256(src.read_bytes()).hexdigest()[:12]
+            if not 5 <= len(x) / sr <= 20:
+                self.ctx.log(f"手本の音声は 5〜20 秒が目安です({src.name}: {len(x) / sr:.1f} 秒)")
+            text = v.get("text", "")
+        else:
+            x, text = None, DESIGN_TEXT
+            raw = json.dumps([self.name, v["design"], DESIGN_TEXT], ensure_ascii=False)
+            tag = hashlib.sha256(raw.encode()).hexdigest()[:12]
+        dst = self.ctx.show_dir / "voices" / f"{tag}.wav"
+        if not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if x is None:
+                x, sr = self.design(v["design"])
+                x = trim_silence(x, sr)
+            sf.write(dst, x / max(float(np.abs(x).max()), 1e-6) * 0.9, sr)
+        return Ref(speaker=spk, path=str(dst), text=text, duration=sf.info(dst).duration)
+
     def run(self, ctx: StageContext) -> None:
         self.ctx = ctx
         speaker = {t.id: t.speaker for t in Turns.load(ctx.path("turns.json")).turns}
         refs = {r.speaker: r for r in Refs.load(ctx.path("refs.json")).refs}
+        tr = Translation.load(ctx.path("translation.json"))
+        voices = self._voices(sorted(refs), {s.speaker: s.name for s in tr.speakers if s.name})
+        self.name = name = self.load(ctx)
+        for spk, v in voices.items():
+            if v.get("ref") or v.get("design"):
+                refs[spk] = self._voice_ref(spk, v)
         jobs = [
-            Job(it.id, i, text, refs[speaker[it.id]])
-            for it in Translation.load(ctx.path("translation.json")).items
+            Job(
+                it.id,
+                i,
+                text,
+                refs[speaker[it.id]],
+                voices.get(speaker[it.id], {}).get("style", ""),
+            )
+            for it in tr.items
             if not it.skip
             for i, text in enumerate(
                 split_sentences(it.ja, self.p["max_chars"], self.p["min_chars"])
@@ -98,7 +175,6 @@ class TtsAdapter(Adapter):
         ctx.path("tts").mkdir(exist_ok=True)
         cache_path = ctx.path("tts", "_cache.json")
         cache = json.loads(cache_path.read_text("utf-8")) if cache_path.exists() else {}
-        name = self.load(ctx)
         judge = Judge(self.p["judge"])
         out: list[TtsSegment] = []
         for n, job in enumerate(jobs, 1):
@@ -139,7 +215,9 @@ class TtsAdapter(Adapter):
 
     def _key(self, name: str, job: Job) -> str:
         ref = self.ctx.path(job.ref.path).read_bytes() if job.ref.path else b""
-        raw = json.dumps([name, job.text, job.ref.text, self.p], sort_keys=True, ensure_ascii=False)
+        p = {k: v for k, v in self.p.items() if k != "voices"}
+        raw = json.dumps([name, job.text, job.ref.text, p], sort_keys=True, ensure_ascii=False)
+        raw += job.style
         return hashlib.sha256(raw.encode() + ref).hexdigest()
 
     def _make(self, job: Job, rel: str, judge: Judge) -> TtsSegment:

@@ -7,10 +7,11 @@ import torch
 from dub_core.stage_api import StageContext
 from voxcpm import VoxCPM
 
-from .._common import COMMON_DEFAULTS, Job, TtsAdapter
+from .._common import COMMON_DEFAULTS, DESIGN_TEXT, Job, TtsAdapter
 
 
 class AdapterImpl(TtsAdapter):
+    STYLE = True
     DEFAULTS = {
         **COMMON_DEFAULTS,
         "model": "openbmb/VoxCPM2",
@@ -25,13 +26,23 @@ class AdapterImpl(TtsAdapter):
         self.model = VoxCPM.from_pretrained(self.p["model"], load_denoiser=False)
         return self.p["model"]
 
+    def design(self, description: str) -> tuple[np.ndarray, int]:
+        torch.manual_seed(self.p["seed"])
+        x = self.model.generate(
+            text=f"({description}){DESIGN_TEXT}",
+            cfg_value=self.p["cfg_value"],
+            inference_timesteps=self.p["timesteps"],
+        )
+        return np.asarray(x, dtype=np.float32).reshape(-1), self.model.tts_model.sample_rate
+
     def synthesize(self, job: Job, ref_wav: Path, seed: int) -> tuple[np.ndarray, int]:
         torch.manual_seed(seed)  # 2.0.3 の generate には seed が無い
         kw = {}
-        if self.p["continuation"]:
+        if self.p["continuation"] and job.ref.text:
             kw = {"prompt_wav_path": str(ref_wav), "prompt_text": job.ref.text}
+        style = job.style or self.p["style"]
         x = self.model.generate(
-            text=f"({self.p['style']}){job.text}" if self.p["style"] else job.text,
+            text=f"({style}){job.text}" if style else job.text,
             reference_wav_path=str(ref_wav),
             cfg_value=self.p["cfg_value"],
             inference_timesteps=self.p["timesteps"],
