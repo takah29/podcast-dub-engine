@@ -14,6 +14,8 @@ def snr_db(x: np.ndarray, sr: int) -> float:
     """20ms ごとの音量の、上位と下位の差。BGM や雑音があると隙間が静かにならず、小さくなる。"""
     n = int(sr * 0.02)
     frames = x[: len(x) // n * n].reshape(-1, n)
+    if not len(frames):  # 20ms に満たない(公式文字起こしの、長さ 0 の語など)
+        return 0.0
     db = 10 * np.log10((frames**2).mean(1) + 1e-9)
     return float(np.percentile(db, 85) - np.percentile(db, 5))
 
