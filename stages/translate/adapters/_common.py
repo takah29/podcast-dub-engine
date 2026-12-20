@@ -380,20 +380,32 @@ class TranslateAdapter(Adapter):
         tries = [self._short_fixes(turns, done, brief), self._pair_fixes(turns, done, brief)]
         tries += [self._find_fixes(turns, done, brief, n) for n in range(self.p["review_passes"])]
         fixed: set[str] = set()
-        for i, plans in enumerate(tries):
-            old = [p.items() for p in tries[:i]]
-            # 直し終えた発話と、前の回と同じ案は、審査しない
-            plans = {
-                k: v
-                for k, v in plans.items()
-                if k not in fixed and not any(k == a and v[1] == b[1] for o in old for a, b in o)
-            }
+
+        def settle(plans: dict[str, tuple[str, str]]) -> None:
             good = self._judge(turns, done, plans, brief)
             for k, (problem, ja) in plans.items():
                 self.ctx.log(f"訳を{'修正' if k in good else '直す案を見送り'}: {k} {problem}")
                 if k in good:
                     done[k] = done[k].model_copy(update={"ja": ja})
-            fixed |= good
+            fixed.update(good)
+
+        for i, plans in enumerate(tries):
+            old = [p.items() for p in tries[:i]]
+            # 直し終えた発話と、前の回と同じ案は、審査しない
+            settle(
+                {
+                    k: v
+                    for k, v in plans.items()
+                    if k not in fixed
+                    and not any(k == a and v[1] == b[1] for o in old for a, b in o)
+                }
+            )
+        # 直前の訳が間違っていると、短い返事の間違いも見逃される。直した所のすぐ後を、もう一度見る
+        ids = [t.id for t in turns]
+        near = {
+            k for n, k in enumerate(ids) if k not in fixed and fixed & set(ids[max(0, n - 2) : n])
+        }
+        settle(self._short_fixes(turns, done, brief, near))
         self.reviewed = len(fixed)
 
     def _proofread(self, done: dict[str, TranslationItem]) -> None:
@@ -415,7 +427,9 @@ class TranslateAdapter(Adapter):
                 self.ctx.log(f"字句を校正: {k} {changes(done[k].ja, ja)}")
                 done[k] = done[k].model_copy(update={"ja": ja})
 
-    def _short_fixes(self, turns, done, brief) -> dict[str, tuple[str, str]]:
+    def _short_fixes(
+        self, turns, done, brief, only: set[str] | None = None
+    ) -> dict[str, tuple[str, str]]:
         """ごく短い発話(Gonna try. など)の取り違えを、前後の会話から見つけて直した案。
 
         まとめて見直すと、短い発話の間違いは見落とされる。1つずつ確かめ、怪しいものだけを考えさせて直す。
@@ -438,7 +452,11 @@ class TranslateAdapter(Adapter):
                 ja = quick[0] or quick[1]
             return (f"{t.text} → {ja}", ja) if ja else None
 
-        todo = [i for i, t in enumerate(shown) if len(t.text.split()) <= self.p["short_words"]]
+        todo = [
+            i
+            for i, t in enumerate(shown)
+            if len(t.text.split()) <= self.p["short_words"] and (only is None or t.id in only)
+        ]
         got = self._map(one, todo)
         return {shown[i].id: plan for i, plan in zip(todo, got, strict=True) if plan}
 
