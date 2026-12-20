@@ -125,6 +125,13 @@ def test_rare_kanji_become_kana():
     assert rare_kanji_to_kana("普通の漢字です") == "普通の漢字です"
 
 
+def test_preferred_voice_goes_to_main_speaker():
+    presets = {"low": 120, "near": 222, "liked": 235, "high": 286}
+    pitches = {"host": 215, "guest": 218, "man": 118}
+    got = assign_presets(pitches, {"host": 9, "guest": 5, "man": 1}, presets, frozenset({"liked"}))
+    assert got == {"host": "liked", "guest": "near", "man": "low"}
+
+
 def test_remembered_voices_do_not_collide(tmp_path):
     (tmp_path / "show").mkdir()
     path = tmp_path / "show" / "voices.yaml"

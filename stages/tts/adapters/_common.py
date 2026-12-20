@@ -115,12 +115,15 @@ def load_presets() -> tuple[str, dict[str, dict]]:
 
 
 def assign_presets(
-    pitches: dict[str, float | None], weight: dict[str, float], presets: dict[str, float]
+    pitches: dict[str, float | None],
+    weight: dict[str, float],
+    presets: dict[str, float],
+    prefer: frozenset[str] = frozenset(),
 ) -> dict[str, str]:
     """話者に同梱の声を割り当てる。よく話す人から順に、高さの近い、まだ使っていない声を選ぶ。
 
     低い声(男性に多い)と高い声(女性に多い)は分けて扱う。高さの近さだけで選ぶと、
-    境目のあたりの女性に男性の声が当たる。
+    境目のあたりの女性に男性の声が当たる。prefer の声は、空いていれば高さによらず先に使う。
     """
     out: dict[str, str] = {}
     for spk in sorted(pitches, key=lambda s: -weight.get(s, 0)):
@@ -130,6 +133,7 @@ def assign_presets(
         same = same or list(presets)
         few = min(used.count(v) for v in same)  # 足りなければ、使った回数の少ない声を使い回す
         free = [v for v in same if used.count(v) == few]
+        free = [v for v in free if v in prefer and p and few == 0] or free
         out[spk] = min(free, key=lambda v: octaves(pitches[spk], presets[v]))
     return out
 
@@ -210,7 +214,9 @@ class TtsAdapter(Adapter):
 
     def _fill_presets(self, voices: dict, refs: dict[str, Ref], names: dict, weight: dict) -> None:
         """声の指定がない話者に、同梱の声を割り当てる。名前の分かる話者は、次の回も同じ声にする。"""
-        presets = {k: v["pitch"] for k, v in load_presets()[1].items()}
+        bundled = load_presets()[1]
+        presets = {k: v["pitch"] for k, v in bundled.items()}
+        prefer = frozenset(k for k, v in bundled.items() if v.get("prefer"))
         path = self.ctx.show_dir / "voices.yaml"
         saved = (yaml.safe_load(path.read_text("utf-8")) if path.exists() else None) or {}
         rest = []
@@ -235,7 +241,7 @@ class TtsAdapter(Adapter):
             if refs[spk].path:
                 x, sr = sf.read(self.ctx.path(refs[spk].path), dtype="float32", always_2d=True)
             pitches[spk] = None if x is None else median_pitch(x.mean(1), sr)
-        for spk, name in assign_presets(pitches, weight, free).items():
+        for spk, name in assign_presets(pitches, weight, free, prefer).items():
             voices[spk]["preset"] = name
             if names.get(spk):
                 saved[names[spk]] = name

@@ -1,10 +1,12 @@
 # 同梱の声。実在の人の声ではなく、VoxCPM2 で説明文から作った合成音声。
 # pitch は声の高さの中央値(Hz)。話者に自動で割り当てるときに使う。
+# prefer: true の声は、高さの近さによらず、その組(低い声 / 高い声)で一番よく話す人に割り当てる。
 text: へえ、そうなんですか！いや、それは知らなかったなあ。でも、言われてみると、確かにそうかもしれないですね。この前も、ちょうど友達と、そんな話をしていたんですよ。
 voices:
   soft-male-1: {pitch: 127, about: 落ち着いた柔らかい男性の声}
   soft-male-2: {pitch: 160, about: 少し高めの柔らかい男性の声}
   soft-male-3: {pitch: 182, about: 明るく柔らかい、高めの男性の声}
+  soft-male-4: {pitch: 90, about: 低く柔らかい男性の声}
   soft-female-1: {pitch: 222, about: 低めで落ち着いた柔らかい女性の声}
   soft-female-2: {pitch: 286, about: 明るく生き生きした、高めの女性の声}
-  soft-female-3: {pitch: 235, about: 落ち着いていて聴きやすい女性の声}
+  soft-female-3: {pitch: 235, prefer: true, about: 落ち着いていて聴きやすい女性の声}
