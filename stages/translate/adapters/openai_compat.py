@@ -17,7 +17,9 @@ class AdapterImpl(TranslateAdapter):
         "top_p": 0.95,
         "max_tokens": 8192,
         "thinking": False,
+        "think_budget": 1500,
         "timeout": 1800,
+        "parallel": 1,  # 同時に問い合わせる数。サーバーが並列処理に対応していれば増やせる
     }
 
     def start(self, ctx: StageContext) -> str:
@@ -25,24 +27,26 @@ class AdapterImpl(TranslateAdapter):
         return self.p["model"]
 
     def _connect(self, url: str) -> None:
+        self.workers = self.p["parallel"]
         key = os.environ.get("OPENAI_API_KEY") or "none"
         self.client = OpenAI(base_url=url, api_key=key, timeout=self.p["timeout"])
 
-    def ask(self, system: str, user: str, schema: dict, seed: int) -> str:
+    def ask(self, system: str, user: str, schema: dict, seed: int, think: bool = False) -> str:
         r = self.client.chat.completions.create(
             model=self.p["model"],
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
             temperature=self.p["temperature"],
             top_p=self.p["top_p"],
-            # 考えさせると終わらないことがあるので、審査では短めに打ち切る
-            max_tokens=min(self.p["max_tokens"], 3000) if self.thinking else self.p["max_tokens"],
+            max_tokens=self.p["max_tokens"],
             seed=seed,
             response_format={
                 "type": "json_schema",
                 "json_schema": {"name": "out", "strict": True, "schema": schema},
             },
             extra_body={
-                "chat_template_kwargs": {"enable_thinking": self.thinking or self.p["thinking"]}
+                "chat_template_kwargs": {"enable_thinking": think or self.p["thinking"]},
+                # 考えが終わらないことがあるので、ここまで来たら結論を出させる(llama.cpp の拡張)
+                "thinking_budget_tokens": self.p["think_budget"],
             },
         )
         return r.choices[0].message.content or ""

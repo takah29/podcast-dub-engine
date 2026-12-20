@@ -2,7 +2,7 @@ from itertools import pairwise
 
 import pytest
 from dub_core.schemas import DiarSegment, Span, Turn, Word
-from dub_core.stagelib.asrfix import plausible_fix
+from dub_core.stagelib.asrfix import fix_names, name_fixes, plausible_fix
 from dub_core.stagelib.cer import cer, cer_with_wildcards, edit_distance, normalize_reading
 from dub_core.stagelib.chunking import speech_chunks
 from dub_core.stagelib.jatext import (
@@ -400,3 +400,21 @@ def test_transcript_ignores_text_that_was_not_spoken():
 def test_read_transcript_formats(tmp_path, name, body):
     (tmp_path / name).write_text(body, "utf-8")
     assert read_transcript(tmp_path / name) == "Hi there. Good day Bye. Yes."
+
+
+def test_misheard_names_are_fixed():
+    text = (
+        "I'm Dorelon Vask. TV legend Mike Shorn said so. Kicking Vannel edits. Mike Shelden agrees."
+    )
+    names = ["Dorelin Vask", "Mike Schorn", "Kara Tonvannel", "World Bank"]
+    fixes = name_fixes(text, names, {"Kicking Vannel": "Kara Tonvannel", "Mike": "Dorelin"})
+    assert fix_names(text, fixes) == (
+        "I'm Dorelin Vask. TV legend Mike Schorn said so. Kara Tonvannel edits. Mike Shelden agrees."
+    )
+
+
+def test_different_people_are_not_merged():
+    names = ["Jane Smith", "James Smith"]
+    assert name_fixes("Jane Smith met James Smith and Joan Belez.", names, {}) == {}
+    assert name_fixes("I'm Orin. And Tuffet?", ["Orin Ta", "Harlan Tuffet"], {}) == {}
+    assert name_fixes("The Grand Theft Auto 6 day", names, {"Auto 6": "Auto 5"}) == {}

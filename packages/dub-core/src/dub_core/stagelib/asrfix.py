@@ -15,6 +15,8 @@ _NUMBER = set(
     "ninety hundred thousand million billion trillion half first second third".split()
 )
 _MIN_SIMILAR = 0.6
+_SAME_NAME = 0.75  # 辞書の名前と、綴りがこれ以上似ている名前は、同じ人の聞き間違いとみなす
+_HEARD_NAME = 0.5  # LLM が聞き間違いだと挙げたものは、もう少し離れていても認める
 
 
 def _key(words: list[str]) -> str:
@@ -45,3 +47,50 @@ def plausible_fix(old: str, new: str, other: str = "") -> str:
             ok = ratio >= _MIN_SIMILAR
         out += now if ok else was
     return " ".join(out)
+
+
+def _similar(a: str, b: str) -> float:
+    return SequenceMatcher(a=_key([a]), b=_key([b]), autojunk=False).ratio()
+
+
+def name_fixes(text: str, names: list[str], heard: dict[str, str]) -> dict[str, str]:
+    """聞き間違えた名前の綴り → 正しい綴り。
+
+    names: 正しい綴り(番組の辞書など)、heard: LLM が挙げた「台本での綴り → 正しい綴り」。
+    """
+    out = {
+        was: now
+        for was, now in heard.items()
+        if _key([was]) != _key([now])
+        and re.search(rf"\b{re.escape(was)}\b", text)
+        and not _numbers(was.split())
+        and _similar(was, now) >= _HEARD_NAME
+    }
+    # 人名や作品名のような、大文字で始まる2〜3語の並びを、辞書の名前と比べる
+    known = {_key([n]) for n in names}
+    full = [n for n in names if re.fullmatch(r"[A-Z][\w'’-]+(?: [A-Z][\w'’-]+){1,2}", n)]
+    for n in (2, 3):
+        # 1語ずつずらして、重なりも含めてすべての並びを見る
+        for m in re.finditer(rf"(?=\b((?:[A-Z][\w'’-]+ ){{{n - 1}}}[A-Z][\w'’-]+)\b)", text):
+            was = m.group(1)
+            if was in out or _key([was]) in known:
+                continue
+            same = [
+                x
+                for x in full
+                if len(x.split()) == n
+                and all(
+                    _similar(a, b) >= _HEARD_NAME
+                    for a, b in zip(was.split(), x.split(), strict=True)
+                )
+            ]
+            best = max(same, key=lambda x: _similar(was, x), default=None)
+            if best and _similar(was, best) >= _SAME_NAME:
+                out[was] = best
+    return out
+
+
+def fix_names(text: str, fixes: dict[str, str]) -> str:
+    for was in sorted(fixes, key=len, reverse=True):
+        text = re.sub(rf"\b{re.escape(was)}\b", fixes[was], text)
+    return text

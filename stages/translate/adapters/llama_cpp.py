@@ -50,7 +50,9 @@ def install(log) -> Path:
 class LlamaServer:
     """llama-server を1つ起動して、使い終わったら止める。"""
 
-    def __init__(self, ctx: StageContext, repo: str, file: str, ctx_size: int, extra=()) -> None:
+    def __init__(
+        self, ctx: StageContext, repo: str, file: str, ctx_size: int, extra=(), parallel: int = 1
+    ) -> None:
         server = install(ctx.log)
         model = hf_hub_download(repo, file)
         with socket.socket() as s:
@@ -59,7 +61,9 @@ class LlamaServer:
         libs = {str(p.parent) for p in server.parent.parent.rglob("*.so*")}
         env = {**os.environ, "LD_LIBRARY_PATH": os.pathsep.join(sorted(libs))}
         cmd = [str(server), "-m", model, "--host", "127.0.0.1", "--port", str(port)]
-        cmd += ["-c", str(ctx_size), "--parallel", "1", "--jinja", *(str(a) for a in extra)]
+        cmd += ["-c", str(ctx_size), "--parallel", str(parallel), "--kv-unified", "--jinja"]
+        cmd += ["--reasoning-budget-message", "\n\n考えるのはここまでにして、結論を出す。\n"]
+        cmd += [str(a) for a in extra]
         self.log_file = ctx.path("logs", "llama-server.log").open("a")
         self.proc = subprocess.Popen(cmd, env=env, stdout=self.log_file, stderr=subprocess.STDOUT)
         self.url = f"http://127.0.0.1:{port}"
@@ -96,6 +100,7 @@ class AdapterImpl(OpenAICompat):
         "file": "",
         "ctx_size": 49152,
         "extra_args": [],
+        "parallel": 6,  # 見直しと審査を同時に流す数。文脈の長さは全体で ctx_size を分け合う
     }
     server: LlamaServer | None = None
 
@@ -105,7 +110,9 @@ class AdapterImpl(OpenAICompat):
 
     def start(self, ctx: StageContext) -> str:
         p = self.p
-        self.server = LlamaServer(ctx, p["repo"], p["file"], p["ctx_size"], p["extra_args"])
+        self.server = LlamaServer(
+            ctx, p["repo"], p["file"], p["ctx_size"], p["extra_args"], p["parallel"]
+        )
         self.p["model"] = p["file"]
         self._connect(f"{self.server.url}/v1")
         return self.server.name

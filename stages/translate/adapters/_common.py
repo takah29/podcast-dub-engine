@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import re
 from abc import abstractmethod
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
 from dub_core.schemas import Asr, SpeakerStyle, Translation, TranslationItem, Turn, Turns
 from dub_core.stage_api import Adapter, StageContext
-from dub_core.stagelib.asrfix import plausible_fix
+from dub_core.stagelib.asrfix import fix_names, name_fixes, plausible_fix
 from dub_core.stagelib.jatext import (
     finish,
     lost_names,
@@ -32,6 +34,7 @@ COMMON_DEFAULTS = {
     # 別の ASR の asr.json。食い違う発話では両方を見せて、LLM に正しい方を判断させる
     "alt_asr": None,
     "short_words": 7,  # 見直しで、この語数以下の発話は、前後の会話と合っているかを1つずつ確かめる
+    "ad_votes": 3,  # 広告を探す回数。半分を超えて挙がった文だけを省く(本編を省く間違いを防ぐ)
     "review_passes": 2,  # 見直しで問題を探す回数。1回では見逃しがあるので、乱数を変えて繰り返す
     "review": True,  # 訳し終えてから原文と突き合わせ、意味のずれた訳だけを直す
     "fix_source": False,  # 訳す前に、英語の認識誤りを LLM に直させる
@@ -48,7 +51,7 @@ AD_BREAK = re.compile(
 
 class TranslateAdapter(Adapter):
     names: list[str] = []  # 表記をそろえる名前
-    thinking = False  # 考えてから答えさせる(対応するモデルだけ)。校閲のときに使う
+    workers = 1  # 同時に問い合わせる数
 
     @abstractmethod
     def start(self, ctx: StageContext) -> str:
@@ -58,8 +61,13 @@ class TranslateAdapter(Adapter):
         """後始末。"""
 
     @abstractmethod
-    def ask(self, system: str, user: str, schema: dict, seed: int) -> str:
-        """schema に沿った JSON の文字列を返す。"""
+    def ask(self, system: str, user: str, schema: dict, seed: int, think: bool = False) -> str:
+        """schema に沿った JSON の文字列を返す。think なら、考えてから答えさせる(対応するモデルだけ)。"""
+
+    def _map(self, fn, items: list) -> list:
+        """互いに独立した問い合わせを、同時に流す。結果は items の順。"""
+        with ThreadPoolExecutor(self.workers) as ex:
+            return list(ex.map(fn, items))
 
     def run(self, ctx: StageContext) -> None:
         self.ctx = ctx
@@ -152,8 +160,16 @@ class TranslateAdapter(Adapter):
             return None
 
         user = P.ADS_USER.format(info=self._info(), script=script)
-        found = self._json(P.ADS_SYSTEM, user, P.ADS_SCHEMA, check)["ads"]
-        cut = {i for a in found for i in range(a["first"], a["last"] + 1)}
+
+        def find(n: int) -> list[dict]:
+            return self._json(P.ADS_SYSTEM, user, P.ADS_SCHEMA, check, n * 10)["ads"]
+
+        votes = self._map(find, list(range(self.p["ad_votes"])))
+        count = Counter(
+            i for v in votes for i in {i for a in v for i in range(a["first"], a["last"] + 1)}
+        )
+        cut = {i for i, c in count.items() if c * 2 > len(votes)}
+        found = [a for a in max(votes, key=len) if cut & set(range(a["first"], a["last"] + 1))]
         cut |= {i for i, (_, s) in enumerate(sents) if AD_BREAK.search(s.strip())}
         for t in {id(t): t for i, (t, _) in enumerate(sents) if i in cut}.values():
             t.text = "".join(s for i, (u, s) in enumerate(sents) if u is t and i not in cut).strip()
@@ -183,6 +199,12 @@ class TranslateAdapter(Adapter):
             s.name = unify_names(s.name, people)
         # 優先順: 呼び出し側の指定 > 番組の辞書(人が直したもの)> 今回 LLM が挙げたもの
         new = {t["en"]: t["ja"] for t in d["terms"] if t["en"] and t["ja"]}
+        heard = {h.strip(): t["en"] for t in d["terms"] for h in t["heard"] if h.strip()}
+        fixes = name_fixes(script, [*saved, *m.glossary, *new], heard)
+        for t in turns:
+            t.text = fix_names(t.text, fixes)
+        for was, now in fixes.items():
+            self.ctx.log(f"名前の綴りを修正: {was} → {now}")
         added = {k: v for k, v in new.items() if k not in saved}
         if added:
             text = yaml.safe_dump({**saved, **added}, allow_unicode=True, sort_keys=False)
@@ -325,26 +347,21 @@ class TranslateAdapter(Adapter):
         """
         tries = [self._short_fixes(turns, done, brief), self._pair_fixes(turns, done, brief)]
         tries += [self._find_fixes(turns, done, brief, n) for n in range(self.p["review_passes"])]
-        self.thinking = True  # 審査だけは考えさせる(探す方まで考えさせると、終わらないことがある)
-        try:
-            fixed: set[str] = set()
-            for i, plans in enumerate(tries):
-                old = [p.items() for p in tries[:i]]
-                # 直し終えた発話と、前の回と同じ案は、審査しない
-                plans = {
-                    k: v
-                    for k, v in plans.items()
-                    if k not in fixed
-                    and not any(k == a and v[1] == b[1] for o in old for a, b in o)
-                }
-                good = self._judge(turns, done, plans, brief)
-                for k, (problem, ja) in plans.items():
-                    self.ctx.log(f"訳を{'修正' if k in good else '直す案を見送り'}: {k} {problem}")
-                    if k in good:
-                        done[k] = done[k].model_copy(update={"ja": ja})
-                fixed |= good
-        finally:
-            self.thinking = False
+        fixed: set[str] = set()
+        for i, plans in enumerate(tries):
+            old = [p.items() for p in tries[:i]]
+            # 直し終えた発話と、前の回と同じ案は、審査しない
+            plans = {
+                k: v
+                for k, v in plans.items()
+                if k not in fixed and not any(k == a and v[1] == b[1] for o in old for a, b in o)
+            }
+            good = self._judge(turns, done, plans, brief)
+            for k, (problem, ja) in plans.items():
+                self.ctx.log(f"訳を{'修正' if k in good else '直す案を見送り'}: {k} {problem}")
+                if k in good:
+                    done[k] = done[k].model_copy(update={"ja": ja})
+            fixed |= good
         self.reviewed = len(fixed)
 
     def _short_fixes(self, turns, done, brief) -> dict[str, tuple[str, str]]:
@@ -352,11 +369,10 @@ class TranslateAdapter(Adapter):
 
         まとめて見直すと、短い発話の間違いは見落とされる。1つずつ確かめ、怪しいものだけを考えさせて直す。
         """
-        plans: dict[str, tuple[str, str]] = {}
         shown = [t for t in turns if not done[t.id].skip]
-        for i, t in enumerate(shown):
-            if len(t.text.split()) > self.p["short_words"]:
-                continue
+
+        def one(i: int) -> tuple[str, str] | None:
+            t = shown[i]
             talk = "\n".join(
                 f"{'→ ' if x is t else ''}{x.speaker}\n  原文: {x.text}\n  訳: {done[x.id].ja}"
                 for x in shown[max(0, i - 4) : i + 3]
@@ -365,28 +381,25 @@ class TranslateAdapter(Adapter):
             old = done[t.id].ja
             quick = [self._ask_short(user, old, seed) for seed in (0, 1)]
             if not any(quick):
-                continue
-            self.thinking = True
-            try:
-                ja = self._ask_short(user, old, 0)
-            finally:
-                self.thinking = False
+                return None
+            ja = self._ask_short(user, old, 0, think=True)
             if ja is None:  # 考えがまとまらなかった。考える前の案を審査に回す
                 ja = quick[0] or quick[1]
-            if ja:
-                plans[t.id] = (f"{t.text} → {ja}", ja)
-        return plans
+            return (f"{t.text} → {ja}", ja) if ja else None
+
+        todo = [i for i, t in enumerate(shown) if len(t.text.split()) <= self.p["short_words"]]
+        got = self._map(one, todo)
+        return {shown[i].id: plan for i, plan in zip(todo, got, strict=True) if plan}
 
     def _pair_fixes(self, turns, done, brief) -> dict[str, tuple[str, str]]:
         """原文の語句と訳を1つずつ対応させて見つけた、意味の違いを直した案。
 
         長い発話をまとめて見直すと、並べて挙げた物の組み違いや、論理の逆転が見落とされる。
         """
-        plans: dict[str, tuple[str, str]] = {}
         shown = [t for t in turns if not done[t.id].skip]
-        for i, t in enumerate(shown):
-            if len(t.text.split()) <= self.p["short_words"]:
-                continue
+
+        def one(i: int) -> tuple[str, str] | None:
+            t = shown[i]
             before = shown[max(0, i - 2) : i]
             user = P.PAIR_USER.format(
                 brief=brief,
@@ -401,15 +414,19 @@ class TranslateAdapter(Adapter):
                 diffs = [f"{p['en']} → {p['diff']}" for p in r["pairs"] if p["diff"].strip()]
                 ja = unify_names(finish(spoken_form(r["fixed"].strip())), self.names)
             except (ValueError, KeyError):
-                continue
+                return None
             if diffs and ja and ja != done[t.id].ja and not re.search(r"[A-Za-z]{2,}", ja):
-                plans[t.id] = (" / ".join(diffs), ja)
-        return plans
+                return " / ".join(diffs), ja
+            return None
 
-    def _ask_short(self, user: str, old: str, seed: int) -> str | None:
+        todo = [i for i, t in enumerate(shown) if len(t.text.split()) > self.p["short_words"]]
+        got = self._map(one, todo)
+        return {shown[i].id: plan for i, plan in zip(todo, got, strict=True) if plan}
+
+    def _ask_short(self, user: str, old: str, seed: int, think: bool = False) -> str | None:
         """短い発話を直した案。今の訳で良ければ空、答えが壊れていれば None。"""
         try:
-            r = json.loads(self.ask(P.SHORT_SYSTEM, user, P.short_schema(), seed=seed))
+            r = json.loads(self.ask(P.SHORT_SYSTEM, user, P.short_schema(), seed, think))
             ja = re.sub(r"[(（][^)）]*[)）]", "", r["ja"]).strip()
         except (ValueError, KeyError):
             return None
@@ -427,31 +444,35 @@ class TranslateAdapter(Adapter):
             and not lost_names(done[k].ja, ja)
         }
         pos = {t.id: i for i, t in enumerate(turns)}
-        for k in sorted(good):
+
+        def better(k: str) -> bool:
             before = turns[max(0, pos[k] - 2) : pos[k]]
             head = "".join(f"(直前) {t.speaker}: {t.text}\n" for t in before)
             head += f"[{k}] {turns[pos[k]].speaker}\n  原文: {turns[pos[k]].text}\n"
             for new in ("A", "B"):
                 a, b = (plans[k][1], done[k].ja) if new == "A" else (done[k].ja, plans[k][1])
                 user = P.JUDGE_USER.format(brief=brief, targets=f"{head}  A: {a}\n  B: {b}")
-                raw = self.ask(P.JUDGE_SYSTEM, user, P.judge_schema([k]), seed=0)
+                # 審査だけは考えさせる(探す方まで考えさせると、終わらないことがある)
+                raw = self.ask(P.JUDGE_SYSTEM, user, P.judge_schema([k]), seed=0, think=True)
                 try:
                     won = any(i["better"] == new for i in json.loads(raw)["items"])
                 except (ValueError, KeyError):
                     won = False  # 考えがまとまらなかった。迷うなら元の訳を残す
                 if not won:
-                    good.discard(k)
-                    break
-        return good
+                    return False
+            return True
+
+        todo = sorted(good)
+        return {k for k, ok in zip(todo, self._map(better, todo), strict=True) if ok}
 
     def _find_fixes(self, turns, done, brief, seed: int = 0) -> dict[str, tuple[str, str]]:
         """校閲で見つけた問題と、直した案。"""
-        plans: dict[str, tuple[str, str]] = {}
-        for window in self._windows(turns):
+
+        def one(window: list[Turn]) -> list[dict]:
             a = turns.index(window[0])
             ids = [t.id for t in window if not done[t.id].skip]
             if not ids:
-                continue
+                return []
 
             def lines(ts: list[Turn]) -> str:
                 return "\n".join(
@@ -477,14 +498,13 @@ class TranslateAdapter(Adapter):
             )
             try:
                 schema = P.review_schema(ids)
-                found = self._json(P.REVIEW_SYSTEM, user, schema, check, seed * 10)["fixes"]
+                return self._json(P.REVIEW_SYSTEM, user, schema, check, seed * 10)["fixes"]
             except RuntimeError as e:  # 見直しは補助なので、できなければ元の訳のまま進む
                 self.ctx.log(f"見直しを省略: {ids[0]}〜{ids[-1]} {e}")
-                continue
-            for i in found:
-                if i["ja"] != done[i["id"]].ja:
-                    plans[i["id"]] = (i["problem"], i["ja"])
-        return plans
+                return []
+
+        found = [i for fixes in self._map(one, self._windows(turns)) for i in fixes]
+        return {i["id"]: (i["problem"], i["ja"]) for i in found if i["ja"] != done[i["id"]].ja}
 
     def _json(self, system: str, user: str, schema: dict, check, seed: int = 0) -> dict:
         """形と内容を確かめ、だめなら指摘を添えて聞き直す。"""

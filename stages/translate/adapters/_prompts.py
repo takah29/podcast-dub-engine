@@ -23,7 +23,9 @@ terms: 人名・組織名・番組名・製品名・専門用語・略語のう�
   (数字、普通の単語、その場限りの冗談や言い回しは入れない)
 - en: 正しい英語表記(認識誤りは、番組情報と文脈から正しい綴りに直す)
 - ja: 読み上げる日本語。定着した訳語があれば、それを使う(World Bank → 世界銀行、K-shaped economy → K字型経済)。
-  無ければカタカナ。略語は読みを書く(AI → エーアイ、GDP → ジーディーピー)"""
+  無ければカタカナ。略語は読みを書く(AI → エーアイ、GDP → ジーディーピー)
+- heard: 音声認識が聞き間違えて、台本では en と違う綴りになっている所があれば、その綴りを台本のとおりに
+  書き写す(例: en が Nora Hartwell で、台本に Nora Hartwall とあれば ["Nora Hartwall"])。無ければ空の配列"""
 
 TRANSLATE_SYSTEM = """あなたは、英語ポッドキャストを日本語に吹き替える放送作家です。
 あなたの訳はそのまま音声合成で読み上げられ、聞き手は耳だけで理解します。目標は、日本人の出演者が
@@ -245,7 +247,7 @@ def arr(items: dict) -> dict:
 STR = {"type": "string"}
 BRIEF_SCHEMA = obj(
     speakers=arr(obj(speaker=STR, name=STR, role=STR, first_person=STR, tone=STR)),
-    terms=arr(obj(en=STR, ja=STR)),
+    terms=arr(obj(en=STR, ja=STR, heard=arr(STR))),
 )
 
 
