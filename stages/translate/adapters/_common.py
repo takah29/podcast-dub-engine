@@ -14,11 +14,13 @@ from dub_core.schemas import Asr, SpeakerStyle, Translation, TranslationItem, Tu
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.asrfix import fix_names, name_fixes, plausible_fix
 from dub_core.stagelib.jatext import (
+    changes,
     finish,
     long_kana_title,
     lost_names,
     lost_numbers,
     new_doubling,
+    small_fixes,
     spoken_form,
     unify_names,
 )
@@ -93,6 +95,7 @@ class TranslateAdapter(Adapter):
             done = self.translate_all(todo, speakers, terms)
             if self.p["review"]:
                 self._review(todo, done, self._brief_text(speakers, terms))
+                self._proofread(done)
         finally:
             self.stop()
         items = [
@@ -373,6 +376,24 @@ class TranslateAdapter(Adapter):
                     done[k] = done[k].model_copy(update={"ja": ja})
             fixed |= good
         self.reviewed = len(fixed)
+
+    def _proofread(self, done: dict[str, TranslationItem]) -> None:
+        """日本語として壊れた所(助詞の誤り、余分な字)を直す。内容は変えない。"""
+
+        def one(k: str) -> str:
+            old = done[k].ja
+            user = P.PROOF_USER.format(ja=old)
+            try:
+                new = json.loads(self.ask(P.PROOF_SYSTEM, user, P.proof_schema(), seed=0))["text"]
+            except (ValueError, KeyError):
+                return old
+            return small_fixes(old, new.strip())
+
+        todo = [k for k, i in done.items() if not i.skip]
+        for k, ja in zip(todo, self._map(one, todo), strict=True):
+            if ja != done[k].ja:
+                self.ctx.log(f"字句を校正: {k} {changes(done[k].ja, ja)}")
+                done[k] = done[k].model_copy(update={"ja": ja})
 
     def _short_fixes(self, turns, done, brief) -> dict[str, tuple[str, str]]:
         """ごく短い発話(Gonna try. など)の取り違えを、前後の会話から見つけて直した案。

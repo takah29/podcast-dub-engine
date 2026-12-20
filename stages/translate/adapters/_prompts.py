@@ -236,6 +236,18 @@ ADS_USER = """{info}
 範囲は、宣伝が始まる文から終わる文まで。迷う文は含めません。"""
 
 
+PROOF_SYSTEM = "あなたは、放送台本の校正者です。日本語として壊れている字句だけを直します。"
+
+PROOF_USER = """次の台本は、そのまま声に出して読まれます。脱字・余分な字・活用の誤り・助詞の誤り・文の前と後ろのねじれなど、
+日本語として明らかに壊れている所だけを、最小限の字数で直し、全文を書き写してください。
+- 正しい文は、1字も変えずにそのまま書き写す。ほとんどの台本には、誤りがありません
+- 言い回し・語順・文体・句読点・表記(かなと漢字、カタカナの読み)・くだけた話し言葉は変えない
+- 内容の正しさは確かめない。言葉を足して説明しない
+
+台本:
+{ja}"""
+
+
 def obj(**props) -> dict:
     return {
         "type": "object",
@@ -274,6 +286,10 @@ def short_schema() -> dict:
 
 def pair_schema() -> dict:
     return obj(pairs=arr(obj(en=STR, ja=STR, diff=STR)), fixed=STR)
+
+
+def proof_schema() -> dict:
+    return obj(text=STR)
 
 
 def judge_schema(ids: list[str]) -> dict:

@@ -12,6 +12,7 @@ from dub_core.stagelib.jatext import (
     lost_names,
     lost_numbers,
     new_doubling,
+    small_fixes,
     split_sentences,
     spoken_form,
     unify_names,
@@ -288,6 +289,19 @@ def test_first_person_is_neutral():
         spoken_form("俺たちには必要ない。僕の公僕としての仕事")
         == "私たちには必要ない。私の公僕としての仕事"
     )
+
+
+def test_small_fixes():
+    for old, new, want in [
+        ("すり替えることには、すべきではない。", "すり替えることは、すべきではない。", 1),
+        ("これら企業が署名した。", "これらの企業が署名した。", 1),
+        ("それが個人の個人的な選択です。", "それが個人の選択です。", 1),
+        ("トークンが必要になりました。", "トークンが必要になります。", 0),  # 時制
+        ("一つ選んでいただけます。", "一つ選んでいただけますか。", 0),  # 問いかけ
+        ("扱ってきた話題です。", "扱っていく話題です。", 0),
+        ("ソーニー首相は、エーアイを見た。", "ソーニー氏は、AIを見た。", 0),
+    ]:
+        assert small_fixes(old, new) == (new if want else old)
 
 
 def test_long_kana_title():

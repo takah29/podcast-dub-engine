@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from difflib import SequenceMatcher
 
 from .cer import edit_distance
 
@@ -138,6 +139,33 @@ def new_doubling(old: str, new: str) -> str:
     # ええ・まま・おお・いい・ここ・とと(〜することと、)は普通に出てくる
     found = re.findall(r"([ぁ-ん])\1", new)
     return next((c * 2 for c in found if c not in "えまおいこと" and c * 2 not in old), "")
+
+
+def small_fixes(old: str, new: str) -> str:
+    """校正した文から、助詞や活用の小さな直しだけを元の文に反映する。言い換えや表記の変更は捨てる。"""
+    out, last = [], 0
+    for op, i, j, k, m in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        a, b = old[i:j], new[k:m]
+        kana = re.fullmatch(r"[ぁ-ん]*", a + b) and len(a) <= (1 if b else 2) and len(b) <= 2
+        # 文末を変えると、時制や、問いかけかどうかが変わる
+        ends = old[j : j + 1] in ("", *_END)
+        # 個人の個人的な。「本当に、本当に」のような強調は残す
+        twice = not b and len(a) >= 2 and "、" not in a and a[:2] in old[max(0, i - 4) : i]
+        if (kana and not ends) or twice:
+            out += [old[last:i], b]
+            last = j
+    return "".join(out) + old[last:]
+
+
+def changes(old: str, new: str) -> str:
+    """どこを変えたかを、前後の字を付けて短く書く。"""
+    return " ".join(
+        f"{old[max(0, i - 6) : i]}[{old[i:j]}→{new[k:m]}]{old[j : j + 6]}"
+        for op, i, j, k, m in SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+        if op != "equal"
+    )
 
 
 def lost_names(old: str, new: str) -> set[str]:
