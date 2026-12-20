@@ -108,7 +108,7 @@ class AdapterImpl(Adapter):
             x = self._read(ctx.path(s.path), sr, s.tempo * self.p["speed"])
             return smooth_edges(remove_ticks(clean_pauses(x, sr), sr), sr)
 
-        with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:  # 重い処理は ffmpeg 側
+        with ThreadPoolExecutor(min(16, os.cpu_count() or 1)) as pool:  # 重い処理は ffmpeg 側
             audio = dict(zip([s.path for s in segs], pool.map(load, segs), strict=True))
         # 話者ごとの音量差をなくす(文ごとの強弱は残す)
         for spk in {speaker[s.utt_id] for s in segs}:
