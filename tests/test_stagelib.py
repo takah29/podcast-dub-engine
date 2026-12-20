@@ -151,6 +151,7 @@ def test_reading_normalization_absorbs_long_vowels():
     assert normalize_reading("ケイザイ") == normalize_reading("けーざい")
     assert normalize_reading("オウサマ、") == normalize_reading("オーサマ")
     assert normalize_reading("カイ") != normalize_reading("カー")
+    assert normalize_reading("マルヴィー") == normalize_reading("マルビー")
 
 
 def test_layout_gaps():
@@ -331,6 +332,14 @@ def test_lost_numbers():
     assert not lost_numbers("F150s and COVID-19", "トラックとコロナ")
     en = "Almost 70% in the 1960s, on 6 Minute English"
     assert not lost_numbers(en, "60年代には7割近く。シックス・ミニット・イングリッシュで")
+
+
+def test_okonatte_is_not_itte():
+    assert spoken_form("分析を行ったのは彼女で、編集はケンが行っています") == (
+        "分析をおこなったのは彼女で、編集はケンがおこなっています"
+    )
+    for same in ("映画を観に行ったり", "彼も行った", "外へ出て行っても"):
+        assert spoken_form(same) == same
 
 
 def test_unify_names():

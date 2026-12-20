@@ -45,6 +45,8 @@ def normalize_reading(kana: str) -> str:
     """長音の書き方の違いと、記号・小さな表記ゆれを吸収する。"""
     s = to_katakana(unicodedata.normalize("NFKC", kana))
     s = re.sub(r"[^ァ-ヶーa-zA-Z0-9]", "", s).replace("ヂ", "ジ").replace("ヅ", "ズ")
+    for was, now in (("ヴァ", "バ"), ("ヴィ", "ビ"), ("ヴェ", "ベ"), ("ヴォ", "ボ"), ("ヴ", "ブ")):
+        s = s.replace(was, now)
     out: list[str] = []
     for c in s:
         out.append("ー" if out and c in _LONG.get(out[-1], "") else c)

@@ -190,6 +190,8 @@ def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     text = re.sub(r"\s*(?:[\u2014\u2015\u2500]+|(?<!\d)[:\uff1a/\uff0f](?!\d))\s*", "、", text)
     text = re.sub(r"\s*[&\uff06]\s*", "アンド", text)
     text = re.sub(r"、(?=[、。!?\uff01\uff1f」』])|(?<=[。!?\uff01\uff1f「『])、", "", text)
+    # 「行って」は、いって とも読める。おこなって と読むのが明らかなものは、かなにする
+    text = re.sub(r"(?<=を)行(?=っ[てた])|(?<=[がも])行(?=って[いお])", "おこな", text)
     # 大文字だけの略語は、1文字ずつ読む。複数形や所有格の s は落とす
     return re.sub(
         r"(?<![A-Za-z])([A-Z]{2,5})(?:'?s)?(?![A-Za-z])",
