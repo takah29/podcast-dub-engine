@@ -452,12 +452,12 @@ class TranslateAdapter(Adapter):
             for new in ("A", "B"):
                 a, b = (plans[k][1], done[k].ja) if new == "A" else (done[k].ja, plans[k][1])
                 user = P.JUDGE_USER.format(brief=brief, targets=f"{head}  A: {a}\n  B: {b}")
-                # 審査だけは考えさせる(探す方まで考えさせると、終わらないことがある)
-                raw = self.ask(P.JUDGE_SYSTEM, user, P.judge_schema([k]), seed=0, think=True)
+                # 考えさせても正しさは変わらず、時間が8倍かかる
+                raw = self.ask(P.JUDGE_SYSTEM, user, P.judge_schema([k]), seed=0)
                 try:
                     won = any(i["better"] == new for i in json.loads(raw)["items"])
                 except (ValueError, KeyError):
-                    won = False  # 考えがまとまらなかった。迷うなら元の訳を残す
+                    won = False  # 答えが壊れている。迷うなら元の訳を残す
                 if not won:
                     return False
             return True
