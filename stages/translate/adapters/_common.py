@@ -12,7 +12,7 @@ from pathlib import Path
 import yaml
 from dub_core.schemas import Asr, SpeakerStyle, Translation, TranslationItem, Turn, Turns
 from dub_core.stage_api import Adapter, StageContext
-from dub_core.stagelib.asrfix import fix_names, name_fixes, plausible_fix
+from dub_core.stagelib.asrfix import fix_names, name_fixes, plausible_fix, spell_out_terms
 from dub_core.stagelib.jatext import (
     changes,
     finish,
@@ -83,6 +83,8 @@ class TranslateAdapter(Adapter):
         try:
             joined = join_split_ends(todo)
             settle_fragments(todo)
+            for t in todo:
+                t.text = spell_out_terms(t.text)
             todo = [t for t in todo if t.text]
             ads = self._cut_ads(todo)
             todo = [t for t in todo if t.text]

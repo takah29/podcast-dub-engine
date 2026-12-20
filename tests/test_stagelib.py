@@ -2,7 +2,7 @@ from itertools import pairwise
 
 import pytest
 from dub_core.schemas import DiarSegment, Span, Turn, Word
-from dub_core.stagelib.asrfix import fix_names, name_fixes, plausible_fix
+from dub_core.stagelib.asrfix import fix_names, name_fixes, plausible_fix, spell_out_terms
 from dub_core.stagelib.cer import cer, cer_with_wildcards, edit_distance, normalize_reading
 from dub_core.stagelib.chunking import speech_chunks
 from dub_core.stagelib.jatext import (
@@ -289,6 +289,16 @@ def test_first_person_is_neutral():
         spoken_form("俺たちには必要ない。僕の公僕としての仕事")
         == "私たちには必要ない。私の公僕としての仕事"
     )
+
+
+def test_spell_out_terms():
+    assert (
+        spell_out_terms("NAFTA talks during Tramble won, um")
+        == "NAFTA talks during Tramble's first term, um"
+    )
+    assert spell_out_terms("tariffs under Tramble two") == "tariffs under Tramble's second term"
+    for keep in ("after Tramble won in 2016", "under Tramble to cut taxes"):
+        assert spell_out_terms(keep) == keep
 
 
 def test_small_fixes():

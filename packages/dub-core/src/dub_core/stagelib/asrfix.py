@@ -96,3 +96,13 @@ def fix_names(text: str, fixes: dict[str, str]) -> str:
     for was in sorted(fixes, key=len, reverse=True):
         text = re.sub(rf"\b{re.escape(was)}\b", fixes[was], text)
     return text
+
+
+# 政権の期を番号で呼ぶ言い方。during Tramble won のように、動詞として聞き取られると意味が変わる
+_TERM = re.compile(r"\b(during|in|under) (Tramble) (won|one|two)\b(?! point)", re.IGNORECASE)
+
+
+def spell_out_terms(text: str) -> str:
+    """during Tramble won(= Tramble one)→ during Tramble's first term。"""
+    nth = {"two": "second"}
+    return _TERM.sub(lambda m: f"{m[1]} {m[2]}'s {nth.get(m[3].lower(), 'first')} term", text)
