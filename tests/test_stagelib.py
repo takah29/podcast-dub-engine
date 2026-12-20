@@ -350,6 +350,13 @@ def test_unify_names():
         assert unify_names(same, names) == same
 
 
+def test_unify_speaker_names():
+    people = ["ドゥレリン・ヴァスク", "リー・ヴァスク"]
+    assert unify_names("ダレリン・ヴァスクです", [], people) == "ドゥレリン・ヴァスクです"
+    for same in ("ロバート・ヴァスク", "ダレリン・ター", "ジー・ヴァスク", "メイリー・ヴァスク"):
+        assert unify_names(same, [], people) == same
+
+
 def test_new_doubling():
     assert new_doubling("これがうまくいくんです", "これがうまくくいったんです") == "くく"
     assert not new_doubling("話を締めくくる", "お話を締めくくる")

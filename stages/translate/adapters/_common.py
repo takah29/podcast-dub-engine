@@ -51,6 +51,7 @@ AD_BREAK = re.compile(
 
 class TranslateAdapter(Adapter):
     names: list[str] = []  # 表記をそろえる名前
+    people: list[str] = []  # 話者の名前
     workers = 1  # 同時に問い合わせる数
 
     @abstractmethod
@@ -83,7 +84,8 @@ class TranslateAdapter(Adapter):
             ads = self._cut_ads(todo)
             todo = [t for t in todo if t.text]
             speakers, terms = self._brief(todo)
-            self.names = [*(s.name for s in speakers), *terms.values()]
+            self.people = [s.name for s in speakers]
+            self.names = [*self.people, *terms.values()]
             self.alt = self._load_alt(todo)
             if self.p["fix_source"]:
                 self._fix_source(todo, self._brief_text(speakers, terms))
@@ -316,7 +318,7 @@ class TranslateAdapter(Adapter):
         def check(d: dict) -> str | None:
             got = [i["id"] for i in d["items"]]
             for i in d["items"]:  # 機械的に直せる略語・記号・句点は、聞き直さずに直す
-                i["ja"] = unify_names(finish(spoken_form(i["ja"].strip())), self.names)
+                i["ja"] = unify_names(finish(spoken_form(i["ja"].strip())), self.names, self.people)
             if sorted(got) != sorted(ids):
                 return f"id が合いません。{ids} を1つずつ出力してください"
             for i in d["items"]:
@@ -412,7 +414,7 @@ class TranslateAdapter(Adapter):
             try:
                 r = json.loads(self.ask(P.PAIR_SYSTEM, user, P.pair_schema(), seed=0))
                 diffs = [f"{p['en']} → {p['diff']}" for p in r["pairs"] if p["diff"].strip()]
-                ja = unify_names(finish(spoken_form(r["fixed"].strip())), self.names)
+                ja = unify_names(finish(spoken_form(r["fixed"].strip())), self.names, self.people)
             except (ValueError, KeyError):
                 return None
             if diffs and ja and ja != done[t.id].ja and not re.search(r"[A-Za-z]{2,}", ja):
@@ -430,7 +432,7 @@ class TranslateAdapter(Adapter):
             ja = re.sub(r"[(（][^)）]*[)）]", "", r["ja"]).strip()
         except (ValueError, KeyError):
             return None
-        ja = unify_names(finish(spoken_form(ja)), self.names)
+        ja = unify_names(finish(spoken_form(ja)), self.names, self.people)
         return "" if r["ok"] or ja == old or re.search(r"[A-Za-z]{2,}", ja) else ja
 
     def _judge(self, turns, done, plans: dict[str, tuple[str, str]], brief: str) -> set[str]:
@@ -446,9 +448,13 @@ class TranslateAdapter(Adapter):
         pos = {t.id: i for i, t in enumerate(turns)}
 
         def better(k: str) -> bool:
-            before = turns[max(0, pos[k] - 2) : pos[k]]
-            head = "".join(f"(直前) {t.speaker}: {t.text}\n" for t in before)
-            head += f"[{k}] {turns[pos[k]].speaker}\n  原文: {turns[pos[k]].text}\n"
+            i = pos[k]
+            head = "".join(
+                f"({where}) {t.speaker}: {t.text}\n  訳: {done[t.id].ja or '(省略)'}\n"
+                for where, ts in (("直前", turns[max(0, i - 2) : i]), ("直後", turns[i + 1 : i + 2]))
+                for t in ts
+            )
+            head += f"[{k}] {turns[i].speaker}\n  原文: {turns[i].text}\n"
             for new in ("A", "B"):
                 a, b = (plans[k][1], done[k].ja) if new == "A" else (done[k].ja, plans[k][1])
                 user = P.JUDGE_USER.format(brief=brief, targets=f"{head}  A: {a}\n  B: {b}")
@@ -482,7 +488,9 @@ class TranslateAdapter(Adapter):
 
             def check(d: dict) -> str | None:
                 for i in d["fixes"]:
-                    i["ja"] = unify_names(finish(spoken_form(i["ja"].strip())), self.names)
+                    i["ja"] = unify_names(
+                        finish(spoken_form(i["ja"].strip())), self.names, self.people
+                    )
                     if not i["ja"]:
                         return f"{i['id']} の訳が空です"
                     if m := re.search(r"[A-Za-z]{2,}", i["ja"]):

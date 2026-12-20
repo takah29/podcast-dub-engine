@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from .cer import edit_distance
+
 # 全角の記号は、半角と見分けがつくように文字コードで書く(\uff01 = 全角の !、\uff1f = 全角の ?)
 _END = "。!?\uff01\uff1f…"
 _DIGITS = "〇一二三四五六七八九"
@@ -153,11 +155,21 @@ def _sound(name: str) -> str:
     return re.sub("[ーッ]", "", name)
 
 
-def unify_names(text: str, names: list[str]) -> str:
+def unify_names(text: str, names: list[str], people: list[str] | None = None) -> str:
     """「メーガン・ハッカーティ」のような表記の揺れを、決めた名前(メガン・ハッカーティ)にそろえる。
 
     似ているだけでは変えない。「シー・シェイプト」と「ケー・シェイプト」は、別の語である。
+    ただし people(話者の名前)は、姓が同じで名が少しだけ違えば、同じ人の揺れとみなす
+    (ダレリン・ヴァスク → ドゥレリン・ヴァスク)。
     """
+    for who in filter(lambda n: re.fullmatch(_NAME, n), people or []):
+        first, _, last = who.partition("・")
+
+        def same(m: re.Match, who: str = who, first: str = first) -> str:
+            near = len(first) >= 4 and edit_distance(m.group(1), first) <= 2
+            return who if near and m.group(1)[-2:] == first[-2:] else m.group()
+
+        text = re.sub(rf"(?<![ァ-ヶー・])([ァ-ヶー]+)・{last}(?![ァ-ヶー・])", same, text)
     known = {_sound(n): n for n in reversed(names) if re.fullmatch(_NAME, n)}
     return re.sub(_NAME, lambda m: known.get(_sound(m.group()), m.group()), text)
 

@@ -74,7 +74,7 @@ def name_fixes(text: str, names: list[str], heard: dict[str, str]) -> dict[str, 
     for n in (2, 3):
         # 1語ずつずらして、重なりも含めてすべての並びを見る
         for m in re.finditer(rf"(?=\b((?:[A-Z][\w'’-]+ ){{{n - 1}}}[A-Z][\w'’-]+)\b)", text):
-            was = m.group(1)
+            was = re.sub(r"['’]s$", "", m.group(1))
             if was in out or _key([was]) in known:
                 continue
             same = [
