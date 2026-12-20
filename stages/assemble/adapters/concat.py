@@ -11,7 +11,7 @@ import soundfile as sf
 import soxr
 from dub_core.schemas import Qc, Transcript, TranscriptItem, Translation, Turns
 from dub_core.stage_api import Adapter, StageContext
-from dub_core.stagelib.timeline import Clip, Gaps, layout, utterance_spans
+from dub_core.stagelib.timeline import Clip, Gaps, layout, natural_pauses, utterance_spans
 
 
 def speech_level(x: np.ndarray, sr: int) -> float:
@@ -85,6 +85,8 @@ class AdapterImpl(Adapter):
         "gap_speaker_change": 0.30,
         "gap_same_speaker": 0.15,
         "gap_sentence": 0.15,
+        # 発話の間を、元の会話に合わせる(最短と最長の秒数)。null なら、上の一定の間にする
+        "pause_range": [0.15, 0.9],
         "keep_jingles": False,
         "sample_rate": 44100,
         "lufs": -16.0,
@@ -120,7 +122,12 @@ class AdapterImpl(Adapter):
         gaps = Gaps(
             self.p["gap_speaker_change"], self.p["gap_same_speaker"], self.p["gap_sentence"]
         )
-        placed = layout(clips, gaps, offset=len(head) / sr)
+        pauses = None
+        if self.p["pause_range"]:
+            # 相づちは話の途中に挟まるだけなので、間の計算から外す
+            spans = [(t.id, t.start, t.end) for t in turns if t.kind != "backchannel"]
+            pauses = natural_pauses(spans, {s.utt_id for s in segs}, *self.p["pause_range"])
+        placed = layout(clips, gaps, offset=len(head) / sr, pauses=pauses)
         mix = np.zeros(int(placed[-1].end * sr) + len(tail) + sr // 2, dtype=np.float32)
         mix[: len(head)] += head
         for p in placed:

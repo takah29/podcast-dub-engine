@@ -17,7 +17,7 @@ from dub_core.stagelib.jatext import (
 )
 from dub_core.stagelib.official import apply_transcript, read_transcript
 from dub_core.stagelib.tempo import medians, tempo
-from dub_core.stagelib.timeline import Clip, Gaps, layout, utterance_spans
+from dub_core.stagelib.timeline import Clip, Gaps, layout, natural_pauses, utterance_spans
 from dub_core.stagelib.turns import (
     TurnParams,
     assign_speakers,
@@ -418,3 +418,12 @@ def test_different_people_are_not_merged():
     assert name_fixes("Jane Smith met James Smith and Joan Belez.", names, {}) == {}
     assert name_fixes("I'm Orin. And Tuffet?", ["Orin Ta", "Harlan Tuffet"], {}) == {}
     assert name_fixes("The Grand Theft Auto 6 day", names, {"Auto 6": "Auto 5"}) == {}
+
+
+def test_pauses_follow_the_original():
+    spans = [("a", 0, 2), ("b", 2.4, 5), ("c", 4.9, 6), ("ad", 6, 30), ("d", 30, 31), ("e", 40, 41)]
+    got = natural_pauses(spans, {"a", "b", "c", "d", "e"}, 0.15, 0.9)
+    assert got == pytest.approx({"b": 0.4, "c": 0.15, "d": 0.9, "e": 0.9})
+    clips = [Clip("a", "S1", "1", 1), Clip("a", "S1", "2", 1), Clip("b", "S2", "3", 1)]
+    placed = layout(clips, Gaps(), pauses=got)
+    assert [p.start for p in placed] == pytest.approx([0, 1.15, 2.55])
