@@ -30,7 +30,7 @@ from dub_core.stagelib.turns import answers_in_ads, join_split_ends, other_heari
 from . import _prompts as P
 
 COMMON_DEFAULTS = {
-    "window_turns": 6,  # 一度に訳す発話の数
+    "window_turns": 2,  # 一度に訳す発話の数(6 と比べ、話し言葉の点が少し上がった)
     "window_chars": 2500,
     "context_turns": 8,  # 文脈として渡す、訳済みの発話の数
     "lookahead_turns": 2,
