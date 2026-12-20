@@ -250,7 +250,7 @@ def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     )
 
 
-_SCALE = r"(?:thousand|million|billion|trillion|[kKmMbB]\b)"
+_SCALE = r"(?:thousand|grand\b|million|billion|trillion|[kKmMbB]\b)"
 
 
 def lost_numbers(en: str, ja: str) -> list[str]:
@@ -270,15 +270,21 @@ def lost_numbers(en: str, ja: str) -> list[str]:
             same |= {n[0]} if f"{n[0]}割" in _plain_digits(ja) else set()
         if after.startswith("s") and len(n) == 4:  # 1960s → 60年代
             same.add(n[2:])
+        if n == "30" and en[: m.start()].endswith(":") and "半" in ja:  # 11:30 → 11時半
+            continue
         if not same & have and not (n in _KATAKANA and _KATAKANA[n] in ja):
             out.append(m.group())
     return out
 
 
+# 題名などで、数を音で書いたもの(30 Rock → サーティー・ロック)
 _KATAKANA = dict(
     zip(
-        map(str, range(1, 11)),
-        "ワン ツー スリー フォー ファイブ シックス セブン エイト ナイン テン".split(),
+        map(str, [*range(1, 11), *range(20, 100, 10)]),
+        (
+            "ワン ツー スリー フォー ファイブ シックス セブン エイト ナイン テン "
+            "トゥエンティ サーティ フォーティ フィフティ シックスティ セブンティ エイティ ナインティ"
+        ).split(),
         strict=True,
     )
 )

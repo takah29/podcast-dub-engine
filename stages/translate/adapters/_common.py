@@ -531,12 +531,11 @@ class TranslateAdapter(Adapter):
                 )
 
             def check(d: dict) -> str | None:
+                d["fixes"] = [i for i in d["fixes"] if i["ja"].strip()]  # 直し方を示さない指摘
                 for i in d["fixes"]:
                     i["ja"] = unify_names(
                         finish(spoken_form(i["ja"].strip())), self.names, self.people
                     )
-                    if not i["ja"]:
-                        return f"{i['id']} の訳が空です"
                     if m := re.search(r"[A-Za-z]{2,}", i["ja"]):
                         return f"{i['id']} に英字「{m.group()}」が残っています。読みをカタカナで書いてください"
                 return None
@@ -562,7 +561,7 @@ class TranslateAdapter(Adapter):
         self, system: str, user: str, schema: dict, check, seed: int = 0, steady: bool = False
     ) -> dict:
         """形と内容を確かめ、だめなら指摘を添えて聞き直す。steady なら、最初の1回は乱数を使わない。"""
-        note, last = "", None
+        note, last, before = "", None, None
         for n in range(self.p["retries"] + 1):
             raw = self.ask(system, user + note, schema, seed + n, steady=steady and n == 0)
             try:
@@ -577,7 +576,9 @@ class TranslateAdapter(Adapter):
             self.repairs += 1
             self.ctx.log(f"聞き直し: {problem}")
             note = f"\n\n前回の出力の問題: {problem}"
-        # 英字や数字の指摘だけなら先へ進む(意図した言い換えのこともある)。形が壊れていれば止める
-        if last is not None and ("英字" in problem or "原文の数字" in problem):
-            return last
+            # 英字や数字の指摘は、意図した言い換えのこともある。同じ指摘が続いたら先へ進む
+            minor = last is not None and ("英字" in problem or "原文の数字" in problem)
+            if minor and (problem == before or n == self.p["retries"]):
+                return last
+            before = problem
         raise RuntimeError(f"翻訳 LLM の出力を直せませんでした: {problem}")

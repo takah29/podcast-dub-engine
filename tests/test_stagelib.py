@@ -369,6 +369,8 @@ def test_lost_numbers():
     assert not lost_numbers(en, "デューンのパート3は4.2。3億ドル、9パーセント、2019年、1,011ドル。")
     assert lost_numbers(en, "デューンは4.2。9パーセント、2019年、1011ドル。") == ["3"]
     assert not lost_numbers("F150s and COVID-19", "トラックとコロナ")
+    en = "250 grand for 30 Rock at 11:30"
+    assert not lost_numbers(en, "11時半に、『サーティー・ロック』に25万ドル")
     en = "Almost 70% in the 1960s, on 6 Minute English"
     assert not lost_numbers(en, "60年代には7割近く。シックス・ミニット・イングリッシュで")
 
