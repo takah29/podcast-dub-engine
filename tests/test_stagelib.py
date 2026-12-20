@@ -323,6 +323,11 @@ def test_spoken_form_common_words():
         == "ユーチューブとチャットジーピーティー、トゥードゥー"
     )
     assert spoken_form("ハルセン・ブアンCEOは") == "ハルセン・ブアン・シーイーオーは"
+    assert spoken_form("これほど嬉しいことはないわ!") == "これほど嬉しいことはない!"
+    assert spoken_form("ええ、こわ!") == "ええ、こわ!"
+    org = "エヌピーアール・ドット・オーアールジーまで"
+    for said in ("オー・ジー", "オー・アール", "オー・アール・ジー", "オーアールジー"):
+        assert spoken_form(f"エヌピーアール・ドット・{said}まで") == org
     assert spoken_form("メタのCEOは") == "メタのシーイーオーは"
 
 

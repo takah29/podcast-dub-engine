@@ -323,6 +323,12 @@ def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     text = re.sub(
         r"(?:俺|(?<![下公家従忠])僕)(たち|ら)?", lambda m: "私" + "たち" * bool(m[1]), text
     )
+    # 話し手の性別を感じさせる語尾(嬉しいことはないわ!)
+    text = re.sub(r"(?<=[いたるだうくすむぶつ])わ(?=[よね]?[。!?\uff01\uff1f」])", "", text)
+    # .org の読み。「オー・ジー」「オー・アール」と、字が抜けやすい
+    text = re.sub(
+        r"ドット・?オー(?:・?アール)?(?:・?ジー)?(?![ァ-ヶー])", "ドット・オーアールジー", text
+    )
     text = _WORD.sub(lambda m: _WORDS[m.group().lower()], text)
     # 大文字だけの略語は、1文字ずつ読む。複数形や所有格の s は落とす
     text = spell_letters(text)
