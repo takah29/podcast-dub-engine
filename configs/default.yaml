@@ -4,20 +4,21 @@ stages:
   prepare:
     adapter: ffmpeg_silero
   asr:
-    adapter: faster_whisper
-    params: {model: large-v3, compute_type: float16}
+    adapter: cohere
   diarize:
     adapter: sortformer
-    params: {model: nvidia/diar_streaming_sortformer_4spk-v2.1}
+    params: {model: nvidia/Nemotron-3-Diarization, cache_len: 264}
   refs:
     adapter: select
   translate:
-    adapter: llama_cpp
+    adapter: plamo  # PLaMo 3 Translate の下訳を、下の LLM が話し言葉に仕上げて見直す
     params:
+      polish: true
       repo: unsloth/gemma-4-26B-A4B-it-GGUF
       file: gemma-4-26B-A4B-it-UD-Q4_K_M.gguf
   tts:
-    adapter: qwen3_tts
-    params: {model: Qwen/Qwen3-TTS-12Hz-1.7B-Base}
+    adapter: voxcpm2
+    params:
+      default_voice: preset  # preset: 同梱の日本語の声 / clone: 元の話者の声を複製
   assemble:
     adapter: concat
