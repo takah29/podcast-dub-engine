@@ -128,6 +128,26 @@ def rare_kanji_to_kana(text: str) -> str:
     return text
 
 
+def missed_nouns(text: str, heard: str) -> list[str]:
+    """聞き取り結果に読みが出てこない漢字の名詞(3拍以上)。pyopenjtalk が要る。
+
+    長い文では、1語を読み違えても(不公平 → 公平)全体の一致率はほとんど下がらない。
+    """
+    import pyopenjtalk
+
+    from .cer import normalize_reading, reading
+
+    got = reading(heard.replace("&", "アンド"))
+    out = []
+    for n in pyopenjtalk.run_frontend(text):
+        read = normalize_reading(n["pron"].replace("’", ""))
+        noun = n["pos"] == "名詞" and n["pos_group1"] not in ("数", "接尾")
+        kanji = re.search("[\u4e00-\u9fff]", n["string"])
+        if noun and kanji and len(read) >= 3 and read not in got:
+            out.append(n["string"])
+    return out
+
+
 def kana_for_missed(text: str, heard: str) -> str:
     """聞き取り結果に読みが出てこない漢字の語を、ひらがなにする。pyopenjtalk が要る。
 

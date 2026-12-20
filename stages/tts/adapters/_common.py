@@ -19,6 +19,7 @@ from dub_core.stagelib.jatext import (
     fix_misread,
     kana_for_missed,
     kanji_numbers,
+    missed_nouns,
     rare_kanji_to_kana,
     split_sentences,
 )
@@ -53,6 +54,7 @@ VOICE_KEYS = {"preset", "ref", "text", "design", "style"}
 NOT_IN_KEY = {"voices", "default_voice", "min_ref_sec", "rate_retry", "rate_band"}
 VOICES_DIR = Path(__file__).resolve().parent.parent / "voices"
 HIGH_SPEAKER, HIGH_PRESET = 158, 200  # これ以上の高さ(Hz)を、高い声の話者 / 高い声の手本とみなす
+MISSED = 0.051  # 読み違えた語があるときに足す。目標(cer_target)を必ず超えるようにする
 PITCH_LIMIT = 0.3  # 手本との高さの隔たり(オクターブ)。これを超えたら、声が崩れたとみなす
 
 
@@ -440,6 +442,7 @@ class TtsAdapter(Adapter):
             x, sr = sf.read(ref_path, dtype="float32", always_2d=True)
             self.pitch[ref_path] = median_pitch(x.mean(1), sr)
         best: TtsSegment | None = None
+        score = float("inf")
         size = moras(job.text)
         usual = self.p["short_retries"] if size <= 12 else self.p["max_retries"]
         for n in range(max(usual, self.p["failed_retries"]) + 1):
@@ -459,7 +462,10 @@ class TtsAdapter(Adapter):
             drift = octaves(median_pitch(x, sr), self.pitch[ref_path]) if len(x) > 1.5 * sr else 0.0
             if drift > PITCH_LIMIT:
                 c += min(drift, 1.0) / 2
-            if best is None or c < best.cer:
+            # 1語だけの読み違いは、合否は変えずに作り直す。同じくらいなら、読み違いの無い方を選ぶ
+            s = c + (MISSED if missed_nouns(job.text, heard) else 0.0)
+            if s < score:
+                score = s
                 tmp.replace(dst)
                 best = TtsSegment(
                     utt_id=job.utt_id,
@@ -471,7 +477,7 @@ class TtsAdapter(Adapter):
                     heard=heard,
                 )
             best.attempts = n + 1
-            if best.cer <= self.p["cer_target"]:
+            if score <= self.p["cer_target"]:
                 break
             text = kana_for_missed(text, heard)
         tmp.unlink(missing_ok=True)
