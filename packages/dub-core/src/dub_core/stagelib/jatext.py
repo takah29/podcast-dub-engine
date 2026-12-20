@@ -190,14 +190,26 @@ def unify_names(text: str, names: list[str], people: list[str] | None = None) ->
     ただし people(話者の名前)は、姓が同じで名が少しだけ違えば、同じ人の揺れとみなす
     (ダレリン・ヴァスク → ドゥレリン・ヴァスク)。
     """
+    firsts = {n.partition("・")[0] for n in people or []}
     for who in filter(lambda n: re.fullmatch(_NAME, n), people or []):
         first, _, last = who.partition("・")
 
         def same(m: re.Match, who: str = who, first: str = first) -> str:
             near = len(first) >= 4 and edit_distance(m.group(1), first) <= 2
-            return who if near and m.group(1)[-2:] == first[-2:] else m.group()
+            return who if near and m.group(1)[-1] == first[-1] else m.group()
 
         text = re.sub(rf"(?<![ァ-ヶー・])([ァ-ヶー]+)・{last}(?![ァ-ヶー・])", same, text)
+
+        def given(m: re.Match, first: str = first) -> str:
+            x = m.group()
+            return first if x not in firsts and edit_distance(x, first) == 1 else x
+
+        if (
+            len(first) >= 5
+        ):  # 名だけで呼ぶとき。頭の2字と最後の字が同じで、1字だけ違う(ドゥレロンさん)
+            text = re.sub(
+                rf"(?<![ァ-ヶー・]){first[:2]}[ァ-ヶー]+{first[-1]}(?![ァ-ヶー・])", given, text
+            )
     known = {_sound(n): n for n in reversed(names) if re.fullmatch(_NAME, n)}
     return re.sub(_NAME, lambda m: known.get(_sound(m.group()), m.group()), text)
 
@@ -225,6 +237,7 @@ def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     text = re.sub(r"、(?=[、。!?\uff01\uff1f」』])|(?<=[。!?\uff01\uff1f「『])、", "", text)
     # 「行って」は、いって とも読める。おこなって と読むのが明らかなものは、かなにする
     text = re.sub(r"(?<=を)行(?=っ[てた])|(?<=[がも])行(?=って[いお])", "おこな", text)
+    text = text.replace("ックスィ", "クシ")  # インデックスィング → インデクシング
     # 一人称は「私」にそろえる。話者の性別や人柄を、名前や話題から決めつけない
     text = re.sub(
         r"(?:俺|(?<![下公家従忠])僕)(たち|ら)?", lambda m: "私" + "たち" * bool(m[1]), text

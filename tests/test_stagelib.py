@@ -401,6 +401,10 @@ def test_unify_names():
 def test_unify_speaker_names():
     people = ["ドゥレリン・ヴァスク", "リー・ヴァスク"]
     assert unify_names("ダレリン・ヴァスクです", [], people) == "ドゥレリン・ヴァスクです"
+    assert unify_names("ドゥレロン、どう?ドゥレロン・ヴァスクさん", [], people) == (
+        "ドゥレリン、どう?ドゥレリン・ヴァスクさん"
+    )
+    assert unify_names("ドゥレロンは", [], [*people, "ドゥレロン・ジョーンズ"]) == "ドゥレロンは"
     for same in ("ロバート・ヴァスク", "ダレリン・ター", "ジー・ヴァスク", "メイリー・ヴァスク"):
         assert unify_names(same, [], people) == same
 

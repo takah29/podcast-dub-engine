@@ -20,11 +20,16 @@ def recheck_speakers(
     min_similar: float = 0.35,
     margin: float = 0.04,
     merge: float = 0.75,
+    split: float = 0.35,
+    split_sec: float = 4.0,
 ) -> list[str]:
     """発話ごとの話者を返す。
 
     自分の話者のほかの発話より、別の話者の声に近い発話を、差の大きいものから1つずつ移す
-    (移すたびに話者の平均を計算し直す)。最後に、声がほとんど同じ話者どうしを1人にまとめる。
+    (移すたびに話者の平均を計算し直す)。声がほとんど同じ話者どうしは1人にまとめる。
+
+    話者分離が扱える人数には上限があり、投稿者の声などが多い回では、別人が1人にまとめられる。
+    `split_sec` 以上の発話が、どの話者とも `split` より離れていれば、新しい話者として分ける。
     """
     spk = list(speakers)
     ok = [i for i, v in enumerate(vectors) if v is not None and seconds[i] >= min_sec]
@@ -34,27 +39,44 @@ def recheck_speakers(
         vs = [vectors[i] * weight[i] for i in ok if spk[i] == who and i != without]
         return _unit(np.sum(vs, axis=0)) if vs else None
 
+    def settle() -> None:
+        for _ in range(len(ok)):
+            means = {s: m for s in set(spk) if (m := mean(s)) is not None}
+            best: tuple[float, int, str] | None = None
+            for i in ok:
+                own = mean(spk[i], without=i)
+                if own is None:
+                    continue
+                here = float(vectors[i] @ own)
+                for s, m in means.items():
+                    there = float(vectors[i] @ m)
+                    gain = there - here
+                    if (
+                        s != spk[i]
+                        and there >= min_similar
+                        and gain >= margin
+                        and (best is None or gain > best[0])
+                    ):
+                        best = (gain, i, s)
+            if best is None:
+                break
+            spk[best[1]] = best[2]
+
+    settle()
     for _ in range(len(ok)):
         means = {s: m for s in set(spk) if (m := mean(s)) is not None}
-        best: tuple[float, int, str] | None = None
+        far = []
         for i in ok:
             own = mean(spk[i], without=i)
-            if own is None:
+            if own is None or seconds[i] < split_sec:
                 continue
-            here = float(vectors[i] @ own)
-            for s, m in means.items():
-                there = float(vectors[i] @ m)
-                gain = there - here
-                if (
-                    s != spk[i]
-                    and there >= min_similar
-                    and gain >= margin
-                    and (best is None or gain > best[0])
-                ):
-                    best = (gain, i, s)
-        if best is None:
+            near = [float(vectors[i] @ m) for s, m in means.items() if s != spk[i]]
+            far.append((max([float(vectors[i] @ own), *near]), i))
+        if not far or min(far)[0] >= split:
             break
-        spk[best[1]] = best[2]
+        used = {int(s[1:]) for s in [*speakers, *spk] if s[1:].isdigit()}
+        spk[min(far)[1]] = f"S{max(used, default=0) + 1}"
+        settle()
 
     while True:
         means = {s: m for s in sorted(set(spk)) if (m := mean(s)) is not None}
