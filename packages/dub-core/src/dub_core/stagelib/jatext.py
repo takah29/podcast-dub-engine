@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from difflib import SequenceMatcher
 
 # 全角の記号は、半角と見分けがつくように文字コードで書く(\uff01 = 全角の !、\uff1f = 全角の ?)
 _END = "。!?\uff01\uff1f…"
@@ -141,20 +140,26 @@ def new_doubling(old: str, new: str) -> str:
 
 def lost_names(old: str, new: str) -> set[str]:
     """直した訳から消えた人名(カタカナの・つなぎ)。認識の誤りに合わせて、正しい名前を壊すことがある。"""
-    return set(re.findall(r"[ァ-ヶー]+(?:・[ァ-ヶー]+)+", old)) - set(
-        re.findall(r"[ァ-ヶー]+(?:・[ァ-ヶー]+)+", new)
-    )
+    return set(re.findall(_NAME, old)) - set(re.findall(_NAME, new))
 
 
-def unify_names(text: str, names: list[str], similar: float = 0.85) -> str:
-    """「メーガン・ハッカーティ」のような表記の揺れを、決めた名前(メガン・ハッカーティ)にそろえる。"""
-    for run in set(re.findall(r"[ァ-ヶー]+(?:・[ァ-ヶー]+)+", text)):
-        for name in names:
-            near = SequenceMatcher(None, run, name, autojunk=False).ratio() >= similar
-            if run != name and run.count("・") == name.count("・") and near:
-                text = text.replace(run, name)
-                break
-    return text
+_NAME = r"[ァ-ヶー]+(?:・[ァ-ヶー]+)+"
+
+
+def _sound(name: str) -> str:
+    """表記の揺れ(長音、促音、ヴとブ)を除いた、名前の音。"""
+    for a, b in (("ヴァ", "バ"), ("ヴィ", "ビ"), ("ヴェ", "ベ"), ("ヴォ", "ボ"), ("ヴ", "ブ")):
+        name = name.replace(a, b)
+    return re.sub("[ーッ]", "", name)
+
+
+def unify_names(text: str, names: list[str]) -> str:
+    """「メーガン・ハッカーティ」のような表記の揺れを、決めた名前(メガン・ハッカーティ)にそろえる。
+
+    似ているだけでは変えない。「シー・シェイプト」と「ケー・シェイプト」は、別の語である。
+    """
+    known = {_sound(n): n for n in reversed(names) if re.fullmatch(_NAME, n)}
+    return re.sub(_NAME, lambda m: known.get(_sound(m.group()), m.group()), text)
 
 
 def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:

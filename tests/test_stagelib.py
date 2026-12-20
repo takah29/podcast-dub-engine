@@ -331,13 +331,20 @@ def test_lost_numbers():
 
 
 def test_unify_names():
-    names = ["メガン・ハッカーティ・ソリノ", "ドゥレリン・ヴァスク"]
+    names = [
+        "メガン・ハッカーティ・ソリノ",
+        "ケー・シェイプト・エコノミー",
+        "グランド・セフト・オート 6",
+    ]
     assert unify_names("私はメーガン・ハッカーティ・ソリノです", names) == (
         "私はメガン・ハッカーティ・ソリノです"
     )
-    assert unify_names("ロバート・ヴァスクとドゥレリン・ヴァスク", names) == (
-        "ロバート・ヴァスクとドゥレリン・ヴァスク"
-    )
+    for same in (
+        "シー・シェイプト・エコノミー",
+        "グランド・セフト・オート 6",
+        "ロバート・ヴァスク",
+    ):
+        assert unify_names(same, names) == same
 
 
 def test_new_doubling():

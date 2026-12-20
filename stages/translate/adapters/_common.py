@@ -75,7 +75,7 @@ class TranslateAdapter(Adapter):
             ads = self._cut_ads(todo)
             todo = [t for t in todo if t.text]
             speakers, terms = self._brief(todo)
-            self.names = [v for v in terms.values() if "・" in v]
+            self.names = [*(s.name for s in speakers), *terms.values()]
             self.alt = self._load_alt(todo)
             if self.p["fix_source"]:
                 self._fix_source(todo, self._brief_text(speakers, terms))
@@ -170,11 +170,17 @@ class TranslateAdapter(Adapter):
         saved = self._load_dict(path)
         known = "".join(f"- {k} → {v}\n" for k, v in {**saved, **m.glossary}.items())
         known = f"\n番組の辞書(正しい表記と読み):\n{known}" if known else ""
+        # 話者ごとの声は、名前で覚えている。表記が揺れると、同じ人が回によって別の声になる
+        people = list(self._load_dict(self.ctx.show_dir / "voices.yaml"))
+        if people:
+            known += f"\nこれまでの回の話者(同じ人なら、必ずこの表記にする): {'、'.join(people)}\n"
         user = P.BRIEF_USER.format(info=self._info(), known=known, script=script)
         d = self._json(P.BRIEF_SYSTEM, user, P.BRIEF_SCHEMA, lambda d: None)
         ids = list(dict.fromkeys(t.speaker for t in turns))
         got = {s["speaker"]: SpeakerStyle(**s) for s in d["speakers"]}
         speakers = [got.get(i) or SpeakerStyle(speaker=i) for i in ids]
+        for s in speakers:
+            s.name = unify_names(s.name, people)
         # 優先順: 呼び出し側の指定 > 番組の辞書(人が直したもの)> 今回 LLM が挙げたもの
         new = {t["en"]: t["ja"] for t in d["terms"] if t["en"] and t["ja"]}
         added = {k: v for k, v in new.items() if k not in saved}
