@@ -322,6 +322,7 @@ def test_fix_misread():
         fix_misread("映画を観たり、観客と初動の興行収入を")
         == "映画を見たり、観客と初動のこうぎょう収入を"
     )
+    assert fix_misread("映画観に行って、価値観まで") == "映画見に行って、価値観まで"
 
 
 def test_long_kana_title():
@@ -517,7 +518,18 @@ def test_idiom_notes():
     assert "大ウケ" in idiom_notes("They all get on the show and they destroy. And")[0]
     assert "別れた" in idiom_notes("my wife and I at the time weren't married yet")[0]
     assert "超える" in idiom_notes("It cost north of $5 million")[0]
-    for plain in ("Storms destroy houses.", "north of Boston", "all but one", "I like my lines"):
+    assert "むしろ" in idiom_notes("If anything, it's worse")[0]
+    assert "足りない" in idiom_notes("I can't stress this enough.")[0]
+    for plain in (
+        "Storms destroy houses.",
+        "north of Boston",
+        "all but one",
+        "I like my lines",
+        "Call me if anything happens.",
+        "We couldn't raise enough money.",
+        "You can't do anything but wait.",
+        "for good, honest people",
+    ):
         assert idiom_notes(plain) == []
 
 

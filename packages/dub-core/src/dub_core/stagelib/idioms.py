@@ -26,14 +26,14 @@ _NOTES = {
         "my line は、限度の話なら「そこが譲れない一線」、言葉の話なら「それは私のセリフ」"
     ),
     # 否定と程度
-    r"all but (?!one|two|three|a |the )\w+(?:ed|s|en|ne|st)": "all but + 動詞は「ほとんど〜したも同然」",
-    r"anything but": "anything but は「決して〜ではない」",
+    r"all but (?:\w{3,}ed|gone|dead|certain|impossible|forgotten|over)\b": "all but + 動詞は「ほとんど〜したも同然」",
+    r"(?:is|was|are|were|be|been|it's|that's|he's|she's) anything but": "anything but は「決して〜ではない」",
     r"nothing short of": "nothing short of は「まさに〜そのもの」",
     r"let alone|much less (?:a|the|to|any)": "let alone / much less は「まして〜なんて(なおさら無い)」",
-    r"if anything": "if anything は「むしろ」",
+    r"if anything(?=,| (?:it|it's|this|that|that's|they|they're|he|she|we|i|the)\b)": "if anything は「むしろ」",
     r"quite a few": "quite a few は「かなり多くの」(少ないではない)",
     rf"{_BE_NOT} agree more": "couldn't agree more は「まったく同感」(賛成)",
-    rf"{_BE_NOT} .{{0,25}}\benough": "can't 〜 enough は「いくら〜しても足りない」",
+    rf"{_BE_NOT} (?:(?:stress|emphasize|thank|praise|recommend)\b.{{0,25}}\benough|get enough of|say enough)": "can't 〜 enough は「いくら〜しても足りない」",
     rf"{_BE_NOT} (?:overstate|overemphasize)\w*": "can't overstate は「いくら強調してもし足りない」",
     r"could(?:n't| not)? care less": "could(n't) care less は、どちらも「まったくどうでもいい」",
     r"the last thing (?:i|we|you|they|he|she|any\w*)": "the last thing 〜 want は「いちばん〜したくないこと」",
@@ -62,7 +62,7 @@ _NOTES = {
     r"up in the air": "up in the air は「まだ決まっていない」",
     r"out of the woods": "out of the woods は「危機を脱した」",
     r"jury(?:'s| is)? still out": "the jury is still out は「まだ結論が出ていない」",
-    r"for good(?=[.,;!?]|$)": "文末の for good は「これきり、永久に」",
+    r"for good(?=[.;!?]|$)": "文末の for good は「これきり、永久に」",
 }
 _COMPILED = [(re.compile(rf"\b(?:{k})", re.IGNORECASE), v) for k, v in _NOTES.items()]
 
