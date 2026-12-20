@@ -136,7 +136,7 @@ class SpeakerStyle(Part):
     speaker: str
     name: str = ""
     role: str = ""
-    first_person: str = ""
+    first_person: str = "私"
     tone: str = ""
 
 

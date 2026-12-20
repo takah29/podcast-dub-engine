@@ -8,6 +8,7 @@ from dub_core.stagelib.chunking import speech_chunks
 from dub_core.stagelib.jatext import (
     finish,
     kanji_numbers,
+    long_kana_title,
     lost_names,
     lost_numbers,
     new_doubling,
@@ -280,6 +281,20 @@ def test_plausible_fix():
     )
     # 1文に良い修正と悪い修正が混ざっていれば、良い方だけを採る
     assert plausible_fix("Dorelen likes Part 3.", "Dorelon likes Part Two.") == "Dorelon likes Part 3."
+
+
+def test_first_person_is_neutral():
+    assert (
+        spoken_form("俺たちには必要ない。僕の公僕としての仕事")
+        == "私たちには必要ない。私の公僕としての仕事"
+    )
+
+
+def test_long_kana_title():
+    title = "アンリライアブル・ボーイフレンド、カオティック・スーパーパワー、プルートクラッツ"
+    assert long_kana_title(f"『{title}』という本")
+    assert not long_kana_title("『マーケットプレイス・テック・バイツ、ウィーク・イン・レビュー』")
+    assert not long_kana_title(f"{title}の各社")  # 会社名などを並べただけ
 
 
 def test_spoken_form_symbols():

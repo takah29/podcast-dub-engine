@@ -15,7 +15,6 @@ speakers: 台本に出てくる話者IDごとに1つ
   台本の名前と音が近ければ、認識誤りとみなして正しい名前にする。番組の辞書に音の近い名前があれば、
   必ずその名前と読みを使う
 - role: 役割(例: 司会、共同司会、ゲストの経済学者、街の声)
-- first_person: 日本語での一人称。「私」を基本にする。名前や話題から性別を推測して「僕」「俺」などにしない
 - tone: 口調の指示を1文で。敬体を基本にして、相手との距離感や話し方の癖を書く
   会話の番組では、硬い「です・ます」の連続より「〜なんですよ」「〜ですよね」のような話し言葉の敬体が自然です。
   乱暴な話し方の人も、「〜ねえ」「〜だぞ」「俺たち」のような荒い口調にはせず、短い言い切りで強さを出す
@@ -25,6 +24,7 @@ terms: 人名・組織名・番組名・製品名・専門用語・略語のう�
 - en: 正しい英語表記(認識誤りは、番組情報と文脈から正しい綴りに直す)
 - ja: 読み上げる日本語。定着した訳語があれば、それを使う(World Bank → 世界銀行、K-shaped economy → K字型経済)。
   無ければカタカナ。略語は読みを書く(AI → エーアイ、GDP → ジーディーピー)
+  本や記事の題名は主題だけを挙げ、副題は入れない
 - heard: 音声認識が聞き間違えて、台本では en と違う綴りになっている所があれば、その綴りを台本のとおりに
   書き写す(例: en が Nora Hartwell で、台本に Nora Hartwall とあれば ["Nora Hartwall"])。無ければ空の配列"""
 
@@ -251,7 +251,7 @@ def arr(items: dict) -> dict:
 
 STR = {"type": "string"}
 BRIEF_SCHEMA = obj(
-    speakers=arr(obj(speaker=STR, name=STR, role=STR, first_person=STR, tone=STR)),
+    speakers=arr(obj(speaker=STR, name=STR, role=STR, tone=STR)),
     terms=arr(obj(en=STR, ja=STR, heard=arr(STR))),
 )
 

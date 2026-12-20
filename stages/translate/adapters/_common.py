@@ -15,6 +15,7 @@ from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.asrfix import fix_names, name_fixes, plausible_fix
 from dub_core.stagelib.jatext import (
     finish,
+    long_kana_title,
     lost_names,
     lost_numbers,
     new_doubling,
@@ -200,7 +201,11 @@ class TranslateAdapter(Adapter):
         for s in speakers:
             s.name = unify_names(s.name, people)
         # 優先順: 呼び出し側の指定 > 番組の辞書(人が直したもの)> 今回 LLM が挙げたもの
-        new = {t["en"]: t["ja"] for t in d["terms"] if t["en"] and t["ja"]}
+        new = {
+            t["en"]: t["ja"]
+            for t in d["terms"]
+            if t["en"] and t["ja"] and not long_kana_title(f"『{t['ja']}』")
+        }
         heard = {h.strip(): t["en"] for t in d["terms"] for h in t["heard"] if h.strip()}
         fixes = name_fixes(script, [*saved, *m.glossary, *new], heard)
         for t in turns:
@@ -225,7 +230,7 @@ class TranslateAdapter(Adapter):
         lines = ["# 番組", f"{m.show or ''} {m.title or ''}".strip() or "(情報なし)", "", "# 話者"]
         for s in speakers:
             who = "、".join(x for x in (s.name, s.role) if x) or "不明"
-            lines.append(f"- {s.speaker}: {who}。一人称は「{s.first_person or '私'}」。{s.tone}")
+            lines.append(f"- {s.speaker}: {who}。一人称は「{s.first_person}」。{s.tone}")
         lines += ["", "# 用語(この表記で読み上げる)", *(f"- {k} → {v}" for k, v in terms.items())]
         return "\n".join(lines)
 
@@ -326,6 +331,9 @@ class TranslateAdapter(Adapter):
                     return f"{i['id']} の訳が空です"
                 if not i["skip"] and (m := re.search(r"[A-Za-z]{2,}", i["ja"])):
                     return f"{i['id']} に英字「{m.group()}」が残っています。読みをカタカナで書いてください"
+            for i in d["items"]:
+                if not i["skip"] and long_kana_title(i["ja"]):
+                    return f"{i['id']} の題名が長い英字の音写です。副題は、意味を日本語に訳してください"
             for i in d["items"]:
                 if not i["skip"] and (lost := lost_numbers(english[i["id"]], i["ja"])):
                     return f"{i['id']} の訳に、原文の数字 {'、'.join(lost)} がありません"
@@ -451,7 +459,10 @@ class TranslateAdapter(Adapter):
             i = pos[k]
             head = "".join(
                 f"({where}) {t.speaker}: {t.text}\n  訳: {done[t.id].ja or '(省略)'}\n"
-                for where, ts in (("直前", turns[max(0, i - 2) : i]), ("直後", turns[i + 1 : i + 2]))
+                for where, ts in (
+                    ("直前", turns[max(0, i - 2) : i]),
+                    ("直後", turns[i + 1 : i + 2]),
+                )
                 for t in ts
             )
             head += f"[{k}] {turns[i].speaker}\n  原文: {turns[i].text}\n"

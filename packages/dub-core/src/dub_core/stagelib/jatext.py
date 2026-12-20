@@ -174,6 +174,11 @@ def unify_names(text: str, names: list[str], people: list[str] | None = None) ->
     return re.sub(_NAME, lambda m: known.get(_sound(m.group()), m.group()), text)
 
 
+def long_kana_title(text: str) -> bool:
+    """『』の中に、意味の取れない長いカタカナ(題名の副題まで音で写したもの)があるか。"""
+    return bool(re.search(r"『[^』]*[ァ-ヶー・、]{36,}", text))
+
+
 def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     """翻訳専用モデルの訳を、読み上げ用の表記にする(英字・通貨・記号を読みに直す)。"""
     for k in sorted(terms or {}, key=len, reverse=True):
@@ -192,6 +197,10 @@ def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     text = re.sub(r"、(?=[、。!?\uff01\uff1f」』])|(?<=[。!?\uff01\uff1f「『])、", "", text)
     # 「行って」は、いって とも読める。おこなって と読むのが明らかなものは、かなにする
     text = re.sub(r"(?<=を)行(?=っ[てた])|(?<=[がも])行(?=って[いお])", "おこな", text)
+    # 一人称は「私」にそろえる。話者の性別や人柄を、名前や話題から決めつけない
+    text = re.sub(
+        r"(?:俺|(?<![下公家従忠])僕)(たち|ら)?", lambda m: "私" + "たち" * bool(m[1]), text
+    )
     # 大文字だけの略語は、1文字ずつ読む。複数形や所有格の s は落とす
     return re.sub(
         r"(?<![A-Za-z])([A-Z]{2,5})(?:'?s)?(?![A-Za-z])",
