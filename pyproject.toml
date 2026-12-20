@@ -15,7 +15,7 @@ testpaths = ["tests"]
 line-length = 100
 
 [tool.ruff.lint]
-extend-ignore = ["PLW1510", "SIM905", "RUF012"]
+extend-ignore = ["PLW1510", "SIM905", "RUF012", "ISC004"]
 
 [tool.ruff.lint.per-file-ignores]
 "eval/scorers/*.py" = ["SIM115"]  # 使い捨てプロセスの短いスクリプト

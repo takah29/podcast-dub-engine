@@ -1,6 +1,7 @@
 """話者ごとの声の指定(TTS の共通部分)。"""
 
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "stages" / "tts"))
 from adapters._common import (
     COMMON_DEFAULTS,
     VOICES_DIR,
+    Job,
     TtsAdapter,
     assign_presets,
     load_presets,
@@ -164,3 +166,46 @@ def test_ordinal_number_heard_in_kanji():
 
     assert not missing_numbers("今日はその第1回を", "今日はその第一回を")
     assert missing_numbers("今日はその第1回を", "今日はその第二回を") == ["1"]
+
+
+TONE = 0.3 * np.sign(np.sin(2 * np.pi * 120 * np.arange(48000 * 2) / 48000)).astype(np.float32)
+
+
+class OnlyBundledWorks(Fake):
+    """同梱の声を手本にしたときだけ、正しく読めるモデル。"""
+
+    def synthesize(self, job, ref_wav, seed):
+        self.good = Path(ref_wav).suffix == ".flac"
+        return TONE, 48000
+
+
+def fallback_case(tmp_path, ref):
+    a = make(OnlyBundledWorks, tmp_path, {})
+    (tmp_path / "tts").mkdir(exist_ok=True)
+    a.ctx.path = lambda *p: tmp_path.joinpath(*p)
+    a.pitch, refs = {}, {"S1": ref}
+    a.standard = a._standard(refs, {}, {"S1": 1})
+    judge = SimpleNamespace(
+        hear=lambda x, sr: "こんにちは、皆さん。" if a.good else "まったく違う文"
+    )
+    job = Job("u0001", 0, "こんにちは、皆さん。", ref)
+    return a, judge, job
+
+
+def test_failed_sentence_uses_standard_voice(tmp_path):
+    sf.write(tmp_path / "s1.wav", TONE, 48000)
+    a, judge, job = fallback_case(tmp_path, Ref(speaker="S1", path="s1.wav", duration=9))
+    seg = a._make(job, "tts/u0001_00.wav", judge)
+    assert (seg.status, seg.heard) == ("fallback", "こんにちは、皆さん。")
+    assert (tmp_path / seg.path).exists()
+
+
+def test_speaker_without_reference_uses_standard_voice(tmp_path):
+    a, judge, job = fallback_case(tmp_path, Ref(speaker="S1", origin="none"))
+    seg = a._make(replace(job, ref=a.standard["S1"]), "tts/u0001_00.wav", judge)
+    assert seg.status == "fallback"
+
+
+def test_chosen_voice_has_no_fallback(tmp_path):
+    a = make(Fake, tmp_path, {})
+    assert a._standard({"S1": Ref(speaker="S1")}, {"S1": {"preset": "soft-male-1"}}, {}) == {}

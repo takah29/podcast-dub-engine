@@ -6,14 +6,17 @@ import difflib
 import re
 from abc import abstractmethod
 from collections.abc import Iterator
+from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 from dub_core.schemas import Asr, AsrSegment, Span, Vad, Word
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.chunking import speech_chunks
+from dub_core.stagelib.official import apply_transcript, read_transcript
 
 SR = 16000
+MIN_MATCH = 0.6  # 公式文字起こしと認識結果がこれより合わなければ、別の回のものとみなして使わない
 
 
 def attach_times(text: str, times: list[tuple[str, float, float]], duration: float) -> list[Word]:
@@ -73,10 +76,8 @@ class ChunkedAsr(Adapter):
             yield Span(start=c.start, end=end), audio[int(c.start * SR) : int(end * SR)]
 
     def run(self, ctx: StageContext) -> None:
-        if ctx.meta.transcript_path:
-            ctx.log("注意: 公式文字起こしの利用は未実装。音声認識の結果を使います")
         name = self.load(ctx)
-        segs = []
+        segs: list[AsrSegment] = []
         todo = list(self.chunks(ctx))
         for i, (span, audio) in enumerate(todo, 1):
             words = [
@@ -93,6 +94,27 @@ class ChunkedAsr(Adapter):
                 ctx.log(f"{i}/{len(todo)} 区間")
         if not segs:
             raise RuntimeError("1語も認識できませんでした")
-        Asr(model=name, segments=segs).save(ctx.path("asr.json"))
+        source, segs = self._official(ctx, segs)
+        Asr(source=source, model=name, segments=segs).save(ctx.path("asr.json"))
         ctx.result.models = [name]
-        ctx.result.metrics = {"words": sum(len(s.words) for s in segs)}
+        ctx.result.metrics = {"words": sum(len(s.words) for s in segs), "source": source}
+
+    def _official(self, ctx: StageContext, segs: list[AsrSegment]) -> tuple[str, list[AsrSegment]]:
+        """公式文字起こしがあれば、認識結果の時刻に公式の本文を当てはめる。"""
+        if not ctx.meta.transcript_path:
+            return "asr", segs
+        heard = [w for s in segs for w in s.words]
+        words, match = apply_transcript(heard, read_transcript(Path(ctx.meta.transcript_path)))
+        if match < MIN_MATCH:
+            ctx.log(f"注意: 公式文字起こしが音声と合いません(一致 {match:.0%})。使わずに続けます")
+            return "asr", segs
+        ctx.log(f"公式文字起こしを使います(認識結果との一致 {match:.0%})")
+        out = []
+        for i, s in enumerate(segs):
+            # 区間の切れ目に足された語は、前の区間に含める
+            lo = s.start if i else float("-inf")
+            hi = segs[i + 1].start if i + 1 < len(segs) else float("inf")
+            if ws := [w for w in words if lo <= w.start < hi]:
+                text = " ".join(w.text for w in ws)
+                out.append(AsrSegment(start=ws[0].start, end=ws[-1].end, text=text, words=ws))
+        return "official", out

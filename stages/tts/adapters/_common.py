@@ -43,12 +43,13 @@ COMMON_DEFAULTS = {
     #   design: 声の説明、style: 話し方の指示(preset / ref / design と併用できる)
     "voices": {},
     # 指定のない話者の声。preset = 同梱の声から、元の声と高さの近いものを割り当てる。
-    # clone = 元の話者の声を複製する
+    # clone = 元の話者の声を複製する。手本が取れない話者と、読み上げに失敗した文は、同梱の声で代える
     "default_voice": "clone",
+    "min_ref_sec": 3.0,  # 複製の手本がこれより短い話者は、同梱の声で読む
 }
 VOICE_KEYS = {"preset", "ref", "text", "design", "style"}
 # 音声そのものは変えない設定。文ごとの使い回しの判定には含めない
-NOT_IN_KEY = {"voices", "default_voice", "rate_retry", "rate_band"}
+NOT_IN_KEY = {"voices", "default_voice", "min_ref_sec", "rate_retry", "rate_band"}
 VOICES_DIR = Path(__file__).resolve().parent.parent / "voices"
 HIGH_SPEAKER, HIGH_PRESET = 170, 200  # これ以上の高さ(Hz)を、高い声の話者 / 高い声の手本とみなす
 PITCH_LIMIT = 0.3  # 手本との高さの隔たり(オクターブ)。これを超えたら、声が崩れたとみなす
@@ -235,12 +236,7 @@ class TtsAdapter(Adapter):
                 rest.append(spk)
         taken = {v.get("preset") for v in voices.values()}
         free = {k: p for k, p in presets.items() if k not in taken} or presets
-        pitches = {}
-        for spk in rest:
-            x = None
-            if refs[spk].path:
-                x, sr = sf.read(self.ctx.path(refs[spk].path), dtype="float32", always_2d=True)
-            pitches[spk] = None if x is None else median_pitch(x.mean(1), sr)
+        pitches = {spk: self._ref_pitch(refs[spk]) for spk in rest}
         for spk, name in assign_presets(pitches, weight, free, prefer).items():
             voices[spk]["preset"] = name
             if names.get(spk):
@@ -253,6 +249,29 @@ class TtsAdapter(Adapter):
         for spk in refs:
             if v := voices[spk].get("preset"):
                 self.ctx.log(f"{names.get(spk) or spk} の声: {v}")
+
+    def _ref_pitch(self, ref: Ref) -> float | None:
+        if not ref.path:
+            return None
+        x, sr = sf.read(self.ctx.path(ref.path), dtype="float32", always_2d=True)
+        return median_pitch(x.mean(1), sr)
+
+    def _standard(self, refs: dict[str, Ref], voices: dict, weight: dict) -> dict[str, Ref]:
+        """声を複製する話者ごとの、代わりに使う標準音声(声の高さの近い、同梱の声)。"""
+        clones = {
+            k: r
+            for k, r in refs.items()
+            if not any(voices.get(k, {}).get(x) for x in ("preset", "ref", "design"))
+        }
+        if not clones:
+            return {}
+        bundled = load_presets()[1]
+        got = assign_presets(
+            {k: self._ref_pitch(r) for k, r in clones.items()},
+            weight,
+            {k: v["pitch"] for k, v in bundled.items()},
+        )
+        return {k: self._voice_ref(k, {"preset": v}) for k, v in got.items()}
 
     def run(self, ctx: StageContext) -> None:
         self.ctx = ctx
@@ -268,6 +287,11 @@ class TtsAdapter(Adapter):
         voices = self._voices(sorted(refs), names)
         if self.p["default_voice"] == "preset":
             self._fill_presets(voices, refs, names, weight)
+        self.standard = self._standard(refs, voices, weight)
+        for spk, ref in self.standard.items():
+            if not refs[spk].path or refs[spk].duration < self.p["min_ref_sec"]:
+                ctx.log(f"{names.get(spk) or spk}: 手本が短すぎるので、標準音声で読みます")
+                refs[spk] = ref
         self.pitch: dict[Path, float | None] = {}
         self.name = name = self.load(ctx)
         for spk, v in voices.items():
@@ -358,7 +382,7 @@ class TtsAdapter(Adapter):
                 old = dst.read_bytes()
                 seg = self._make(job, out[i].path, judge, seed=self.p["seed"] + 100 * n)
                 better = off(speaker[i], seg) < off(speaker[i], best)
-                if better and (seg.status == "ok" or best.status != "ok"):
+                if better and (seg.status == "ok" or best.status == "failed"):
                     best = seg
                 else:
                     dst.write_bytes(old)
@@ -372,9 +396,29 @@ class TtsAdapter(Adapter):
             seg.tempo = tempo(r, usual.get(speaker[i]), self.p["rate_band"])
 
     def _make(self, job: Job, rel: str, judge: Judge, seed: int | None = None) -> TtsSegment:
+        """1文を読み上げる。複製した声でどうしても失敗する文は、標準音声で読み直す。"""
         seed = self.p["seed"] if seed is None else seed
-        if not job.ref.path:
-            raise RuntimeError(f"{job.ref.speaker} の手本音声がありません(標準音声は未実装)")
+        seg = self._try(job, rel, judge, seed)
+        std = self.standard.get(job.ref.speaker)
+        if std is None:
+            return seg
+        if job.ref is not std and seg.status == "failed":
+            dst = self.ctx.path(rel)
+            old = dst.read_bytes()
+            other = self._try(replace(job, ref=std), rel, judge, seed)
+            if other.cer >= seg.cer:
+                dst.write_bytes(old)
+                return seg
+            self.ctx.log(f"{rel}: 標準音声で代替")
+            other.attempts += seg.attempts
+            seg = other
+        elif job.ref is not std:
+            return seg
+        if seg.status == "ok":
+            seg.status = "fallback"
+        return seg
+
+    def _try(self, job: Job, rel: str, judge: Judge, seed: int) -> TtsSegment:
         dst, tmp = self.ctx.path(rel), self.ctx.path("tts", "_try.wav")
         text = rare_kanji_to_kana(job.text)
         text = kanji_numbers(text) if self.p["kanji_numbers"] else text

@@ -1,3 +1,5 @@
+from itertools import pairwise
+
 import pytest
 from dub_core.schemas import DiarSegment, Span, Turn, Word
 from dub_core.stagelib.asrfix import plausible_fix
@@ -13,6 +15,7 @@ from dub_core.stagelib.jatext import (
     spoken_form,
     unify_names,
 )
+from dub_core.stagelib.official import apply_transcript, read_transcript
 from dub_core.stagelib.tempo import medians, tempo
 from dub_core.stagelib.timeline import Clip, Gaps, layout, utterance_spans
 from dub_core.stagelib.turns import (
@@ -357,3 +360,43 @@ def test_lost_names():
     old = "編集はカーラ・トンヴァネルです"
     assert lost_names(old, "編集はキンキン・トンヴァネルです") == {"カーラ・トンヴァネル"}
     assert not lost_names(old, "エディターはカーラ・トンヴァネルでした")
+
+
+def _words(text: str) -> list[Word]:
+    return [Word(text=t, start=i * 0.4, end=i * 0.4 + 0.3) for i, t in enumerate(text.split())]
+
+
+def test_transcript_fixes_names_and_keeps_ads():
+    heard = _words(
+        "This episode is brought to you by Acme. I'm, uh, Dorelon Vask. Edited by Kinkin Vannel."
+    )
+    said = "I'm Dorelin Vask. Edited by Kara Tonvannel."
+    out, match = apply_transcript(heard, said)
+    text = " ".join(w.text for w in out)
+    assert text == "This episode is brought to you by Acme. " + said
+    assert match > 0.5
+    assert out[-1].end == heard[-1].end
+    assert all(a.start <= b.start for a, b in pairwise(out))
+
+
+def test_transcript_ignores_text_that_was_not_spoken():
+    heard = _words("Hello and welcome to the show.")
+    menu = "Home Latest Podcasts Search Level Easy Medium Hard Topics "
+    out, _ = apply_transcript(heard, menu + "Hello and welcome to the show.")
+    assert " ".join(w.text for w in out) == "Hello and welcome to the show."
+
+
+@pytest.mark.parametrize(
+    ("name", "body"),
+    [
+        ("a.txt", "ORIN TA: Hi there.\n[MUSIC PLAYING]\nVASK: Good day--\nTA: Bye. VASK: Yes."),
+        ("a.vtt", "WEBVTT\n\n00:01.000 --> 00:02.000\n<v Orin>Hi there.\n\n"
+         "00:02.000 --> 00:03.000\nGood day\n\n00:03.000 --> 00:04.000\nBye. Yes.\n"),
+        ("a.srt", "1\n00:00:01,000 --> 00:00:02,000\nTA: Hi there.\n\n"
+         "2\n00:00:02,000 --> 00:00:03,000\nGood day Bye. Yes.\n"),
+        ("a.json", '{"segments":[{"speaker":"TA","body":"Hi there."},{"body":"Good day Bye. Yes."}]}'),
+    ],
+)  # fmt: skip
+def test_read_transcript_formats(tmp_path, name, body):
+    (tmp_path / name).write_text(body, "utf-8")
+    assert read_transcript(tmp_path / name) == "Hi there. Good day Bye. Yes."
