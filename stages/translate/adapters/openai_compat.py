@@ -31,11 +31,19 @@ class AdapterImpl(TranslateAdapter):
         key = os.environ.get("OPENAI_API_KEY") or "none"
         self.client = OpenAI(base_url=url, api_key=key, timeout=self.p["timeout"])
 
-    def ask(self, system: str, user: str, schema: dict, seed: int, think: bool = False) -> str:
+    def ask(
+        self,
+        system: str,
+        user: str,
+        schema: dict,
+        seed: int,
+        think: bool = False,
+        steady: bool = False,
+    ) -> str:
         r = self.client.chat.completions.create(
             model=self.p["model"],
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-            temperature=self.p["temperature"],
+            temperature=0 if steady else self.p["temperature"],
             top_p=self.p["top_p"],
             max_tokens=self.p["max_tokens"],
             seed=seed,

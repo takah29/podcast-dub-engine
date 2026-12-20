@@ -65,7 +65,15 @@ class TranslateAdapter(Adapter):
         """後始末。"""
 
     @abstractmethod
-    def ask(self, system: str, user: str, schema: dict, seed: int, think: bool = False) -> str:
+    def ask(
+        self,
+        system: str,
+        user: str,
+        schema: dict,
+        seed: int,
+        think: bool = False,
+        steady: bool = False,
+    ) -> str:
         """schema に沿った JSON の文字列を返す。think なら、考えてから答えさせる(対応するモデルだけ)。"""
 
     def _map(self, fn, items: list) -> list:
@@ -345,7 +353,8 @@ class TranslateAdapter(Adapter):
             return None
 
         english = {t.id: t.text for t in window}
-        d = self._json(P.TRANSLATE_SYSTEM, user, P.translate_schema(ids), check)
+        # 乱数を使うと、たまに外れた訳や崩れた字句が出る
+        d = self._json(P.TRANSLATE_SYSTEM, user, P.translate_schema(ids), check, steady=True)
         for i in d["items"]:
             done[i["id"]] = TranslationItem(
                 id=i["id"],
@@ -386,7 +395,8 @@ class TranslateAdapter(Adapter):
             old = done[k].ja
             user = P.PROOF_USER.format(ja=old)
             try:
-                new = json.loads(self.ask(P.PROOF_SYSTEM, user, P.proof_schema(), seed=0))["text"]
+                raw = self.ask(P.PROOF_SYSTEM, user, P.proof_schema(), 0, steady=True)
+                new = json.loads(raw)["text"]
             except (ValueError, KeyError):
                 return old
             return small_fixes(old, new.strip())
@@ -493,7 +503,7 @@ class TranslateAdapter(Adapter):
                 a, b = (plans[k][1], done[k].ja) if new == "A" else (done[k].ja, plans[k][1])
                 user = P.JUDGE_USER.format(brief=brief, targets=f"{head}  A: {a}\n  B: {b}")
                 # 考えさせても正しさは変わらず、時間が8倍かかる
-                raw = self.ask(P.JUDGE_SYSTEM, user, P.judge_schema([k]), seed=0)
+                raw = self.ask(P.JUDGE_SYSTEM, user, P.judge_schema([k]), 0, steady=True)
                 try:
                     won = any(i["better"] == new for i in json.loads(raw)["items"])
                 except (ValueError, KeyError):
@@ -548,11 +558,13 @@ class TranslateAdapter(Adapter):
         found = [i for fixes in self._map(one, self._windows(turns)) for i in fixes]
         return {i["id"]: (i["problem"], i["ja"]) for i in found if i["ja"] != done[i["id"]].ja}
 
-    def _json(self, system: str, user: str, schema: dict, check, seed: int = 0) -> dict:
-        """形と内容を確かめ、だめなら指摘を添えて聞き直す。"""
+    def _json(
+        self, system: str, user: str, schema: dict, check, seed: int = 0, steady: bool = False
+    ) -> dict:
+        """形と内容を確かめ、だめなら指摘を添えて聞き直す。steady なら、最初の1回は乱数を使わない。"""
         note, last = "", None
         for n in range(self.p["retries"] + 1):
-            raw = self.ask(system, user + note, schema, seed=seed + n)
+            raw = self.ask(system, user + note, schema, seed + n, steady=steady and n == 0)
             try:
                 d = json.loads(raw)
                 missing = set(schema["required"]) - set(d)

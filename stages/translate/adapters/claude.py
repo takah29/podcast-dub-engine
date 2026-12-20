@@ -18,7 +18,15 @@ class AdapterImpl(TranslateAdapter):
         self.client = anthropic.Anthropic()
         return self.p["model"]
 
-    def ask(self, system: str, user: str, schema: dict, seed: int, think: bool = False) -> str:
+    def ask(
+        self,
+        system: str,
+        user: str,
+        schema: dict,
+        seed: int,
+        think: bool = False,
+        steady: bool = False,
+    ) -> str:
         with self.client.beta.messages.stream(
             model=self.p["model"],
             max_tokens=self.p["max_tokens"],
