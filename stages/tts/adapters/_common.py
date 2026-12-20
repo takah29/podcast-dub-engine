@@ -121,22 +121,26 @@ def assign_presets(
     weight: dict[str, float],
     presets: dict[str, float],
     prefer: frozenset[str] = frozenset(),
+    taken: dict[str, float] | None = None,
 ) -> dict[str, str]:
     """話者に同梱の声を割り当てる。よく話す人から順に、高さの近い、まだ使っていない声を選ぶ。
 
     低い声(男性に多い)と高い声(女性に多い)は分けて扱う。高さの近さだけで選ぶと、
     境目のあたりの女性に男性の声が当たる。prefer の声は、空いていれば高さによらず先に使う。
+    taken は、ほかの話者がすでに使っている声と、その話す量。高い声(低い声)が空いていなければ、
+    高さの違う声は当てずに、最も話さない人の声を使い回す。
     """
     out: dict[str, str] = {}
+    used = dict.fromkeys(presets, 0.0) | (taken or {})
     for spk in sorted(pitches, key=lambda s: -weight.get(s, 0)):
-        used = list(out.values())
         p = pitches[spk]
         same = [v for v in presets if p and (p >= HIGH_SPEAKER) == (presets[v] >= HIGH_PRESET)]
         same = same or list(presets)
-        few = min(used.count(v) for v in same)  # 足りなければ、使った回数の少ない声を使い回す
-        free = [v for v in same if used.count(v) == few]
+        few = min(used[v] for v in same)
+        free = [v for v in same if used[v] == few]
         free = [v for v in free if v in prefer and p and few == 0] or free
         out[spk] = min(free, key=lambda v: octaves(pitches[spk], presets[v]))
+        used[out[spk]] += weight.get(spk, 0) + 1
     return out
 
 
@@ -235,10 +239,12 @@ class TtsAdapter(Adapter):
                 given.add(mine)
             else:
                 rest.append(spk)
-        taken = {v.get("preset") for v in voices.values()}
-        free = {k: p for k, p in presets.items() if k not in taken} or presets
+        taken: dict[str, float] = {}
+        for spk, v in voices.items():
+            if name := v.get("preset"):
+                taken[name] = taken.get(name, 0) + weight.get(spk, 0) + 1
         pitches = {spk: self._ref_pitch(refs[spk]) for spk in rest}
-        for spk, name in assign_presets(pitches, weight, free, prefer).items():
+        for spk, name in assign_presets(pitches, weight, presets, prefer, taken).items():
             voices[spk]["preset"] = name
             if names.get(spk):
                 saved[names[spk]] = name

@@ -97,6 +97,9 @@ def test_presets_go_to_main_speakers_first():
     assert got == {"B": "low", "C": "high", "A": "mid"}
     # 女性の声が1つしか無くても、境目の女性に男性の声は当てない
     assert assign_presets({"F": 175}, {}, {"man": 182, "woman": 235}) == {"F": "woman"}
+    # 女性の声が使われていても同じ。最も話さない人の声を使い回す
+    women = {"man": 120, "host": 210, "guest": 240}
+    assert assign_presets({"F": 175}, {}, women, taken={"host": 90, "guest": 5}) == {"F": "guest"}
     many = assign_presets(dict.fromkeys("ABCDE"), {}, presets)
     assert sorted(list(many.values()).count(p) for p in presets) == [1, 2, 2]
 
