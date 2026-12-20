@@ -252,6 +252,34 @@ def long_kana_title(text: str) -> bool:
     return bool(re.search(r"『[^』]*[ァ-ヶー・、]{36,}", text))
 
 
+# LLM が英字のまま残しやすい語。聞き直すと時間がかかるので、ここで読みにする
+_WORDS = {
+    "youtube": "ユーチューブ",
+    "tiktok": "ティックトック",
+    "chatgpt": "チャットジーピーティー",
+    "openai": "オープンエーアイ",
+    "google": "グーグル",
+    "apple": "アップル",
+    "amazon": "アマゾン",
+    "microsoft": "マイクロソフト",
+    "netflix": "ネットフリックス",
+    "facebook": "フェイスブック",
+    "instagram": "インスタグラム",
+    "linkedin": "リンクトイン",
+    "paypal": "ペイパル",
+    "iphone": "アイフォーン",
+    "ipad": "アイパッド",
+    "wi-fi": "ワイファイ",
+    "wifi": "ワイファイ",
+    "todo": "トゥードゥー",
+    "jr.": "ジュニア",
+    "jr": "ジュニア",
+}
+_WORD = re.compile(
+    rf"(?<![A-Za-z])(?:{'|'.join(map(re.escape, _WORDS))})(?![A-Za-z])", re.IGNORECASE
+)
+
+
 def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     """翻訳専用モデルの訳を、読み上げ用の表記にする(英字・通貨・記号を読みに直す)。"""
     for k in sorted(terms or {}, key=len, reverse=True):
@@ -275,8 +303,13 @@ def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     text = re.sub(
         r"(?:俺|(?<![下公家従忠])僕)(たち|ら)?", lambda m: "私" + "たち" * bool(m[1]), text
     )
+    text = _WORD.sub(lambda m: _WORDS[m.group().lower()], text)
     # 大文字だけの略語は、1文字ずつ読む。複数形や所有格の s は落とす
-    return spell_letters(text)
+    text = spell_letters(text)
+    # 名前の直後の肩書は、つなげて読まない(ブアンシーイーオー)
+    return re.sub(
+        r"(?<=・)([ァ-ヶー]{2,}?)(シー(?:イー|エフ|オー|ティー)オー)(?![ァ-ヶー])", r"\1・\2", text
+    )
 
 
 def spell_letters(text: str) -> str:

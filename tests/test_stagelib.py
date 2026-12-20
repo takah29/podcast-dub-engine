@@ -317,6 +317,15 @@ def test_small_fixes():
         assert small_fixes(old, new) == (new if want else old)
 
 
+def test_spoken_form_common_words():
+    assert (
+        spoken_form("YouTubeとChatGPT、ToDo")
+        == "ユーチューブとチャットジーピーティー、トゥードゥー"
+    )
+    assert spoken_form("ハルセン・ブアンCEOは") == "ハルセン・ブアン・シーイーオーは"
+    assert spoken_form("メタのCEOは") == "メタのシーイーオーは"
+
+
 def test_fix_misread():
     assert (
         fix_misread("映画を観たり、観客と初動の興行収入を")
