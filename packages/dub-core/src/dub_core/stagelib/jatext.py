@@ -82,6 +82,38 @@ def _rare(c: str) -> bool:
     return len(b) < 2 or b[0] >= 0xD0
 
 
+# VoxCPM2 が決まって読み間違え、かなにすると直った語(または減った語)。1語だけの間違いなので、検査は通ってしまう
+_MISREAD = {
+    r"観(?=[るてたまなれよろにせらり])": "見",  # かる、かんて
+    "言語道断": "ごんごどうだん",
+    "下院": "カイン",  # ひらがなだと「かいいん」になる
+    "左派": "サハ",
+    "年次報告": "ねんじ報告",
+    "一堂に会": "一堂にかい",
+    "批評家": "ひひょうか",
+    "並外れ": "なみはずれ",
+    "捨て去": "すてさ",
+    "米ドル": "べいドル",
+    "興行": "こうぎょう",
+    "伏線": "ふくせん",
+    "欠陥": "けっかん",
+    "借入": "かりいれ",
+    "隔週": "かくしゅう",
+    "隔た": "へだた",
+    "省察": "せいさつ",
+    "苦味": "にがみ",
+    "痛手": "いたで",
+    "止ん(?=だり)": "やん",
+}
+
+
+def fix_misread(text: str) -> str:
+    """読み上げモデルが読み間違える語を、かなにする。"""
+    for was, now in _MISREAD.items():
+        text = re.sub(was, now, text)
+    return text
+
+
 def rare_kanji_to_kana(text: str) -> str:
     """読み間違えやすい、珍しい漢字を含む語をひらがなにする(怪訝 → けげん)。pyopenjtalk が要る。"""
     if not any(map(_rare, text)):
@@ -243,6 +275,11 @@ def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
         r"(?:俺|(?<![下公家従忠])僕)(たち|ら)?", lambda m: "私" + "たち" * bool(m[1]), text
     )
     # 大文字だけの略語は、1文字ずつ読む。複数形や所有格の s は落とす
+    return spell_letters(text)
+
+
+def spell_letters(text: str) -> str:
+    """大文字の略語を、1文字ずつの読みにする(NPR → エヌピーアール)。"""
     return re.sub(
         r"(?<![A-Za-z])([A-Z]{2,5})(?:'?s)?(?![A-Za-z])",
         lambda m: "".join(_LETTERS[c] for c in m.group(1)),
@@ -288,6 +325,8 @@ _KATAKANA = dict(
         strict=True,
     )
 )
+
+DIGIT_NAMES = {k: v for k, v in _KATAKANA.items() if len(k) == 1}
 
 
 def _plain_digits(text: str) -> str:

@@ -13,6 +13,7 @@ import yaml
 from dub_core.schemas import Asr, SpeakerStyle, Translation, TranslationItem, Turn, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.asrfix import fix_names, name_fixes, plausible_fix, spell_out_terms
+from dub_core.stagelib.idioms import idiom_notes
 from dub_core.stagelib.jatext import (
     changes,
     finish,
@@ -24,7 +25,7 @@ from dub_core.stagelib.jatext import (
     spoken_form,
     unify_names,
 )
-from dub_core.stagelib.turns import join_split_ends, other_hearing, settle_fragments
+from dub_core.stagelib.turns import answers_in_ads, join_split_ends, other_hearing, settle_fragments
 
 from . import _prompts as P
 
@@ -185,6 +186,7 @@ class TranslateAdapter(Adapter):
             i for v in votes for i in {i for a in v for i in range(a["first"], a["last"] + 1)}
         )
         cut = {i for i, c in count.items() if c * 2 > len(votes)}
+        cut -= answers_in_ads([(t.speaker, s) for t, s in sents], cut)
         found = [a for a in max(votes, key=len) if cut & set(range(a["first"], a["last"] + 1))]
         cut |= {i for i, (_, s) in enumerate(sents) if AD_BREAK.search(s.strip())}
         for t in {id(t): t for i, (t, _) in enumerate(sents) if i in cut}.values():
@@ -262,6 +264,11 @@ class TranslateAdapter(Adapter):
     def _alt_note(self, t: Turn) -> str:
         return f"\n  別の認識結果: {self.alt[t.id]}" if t.id in self.alt else ""
 
+    @staticmethod
+    def _idiom_note(t: Turn) -> str:
+        notes = idiom_notes(t.text)
+        return f"\n  言い回しの注: {'。'.join(notes)}" if notes else ""
+
     def _fix_source(self, turns: list[Turn], brief: str) -> None:
         """英語の認識誤りだけを直し、turns の text を置き換える。"""
         fixed = 0
@@ -327,6 +334,7 @@ class TranslateAdapter(Adapter):
             targets="\n".join(
                 f"[{t.id}] {t.speaker}: {t.text}"
                 + self._alt_note(t)
+                + self._idiom_note(t)
                 + (f"\n  下訳: {drafts[t.id]}" if t.id in drafts else "")
                 for t in window
             ),
@@ -449,7 +457,7 @@ class TranslateAdapter(Adapter):
                 context="\n".join(f"{x.speaker}: {done[x.id].ja}" for x in before)
                 or "(ここが冒頭)",
                 speaker=t.speaker,
-                en=t.text,
+                en=t.text + self._idiom_note(t),
                 ja=done[t.id].ja,
             )
             try:

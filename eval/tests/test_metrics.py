@@ -70,6 +70,9 @@ def test_cer_compares_readings():
     assert reading("経済") == reading("けいざい")
     assert reading_cer("今日は三人です", "きょうはさんにんです") == 0
     assert reading_cer("今日は三人です", "今日は四人です") > 0
+    assert reading_cer("エフエックスの『アダルト』", "FXのアダルト") == 0
+    assert reading_cer("パークス・アンド・ナイン-ナイン", "パークス&99") == 0
+    assert reading_cer("エイチビーオー・マックスから", "HBO MAXから") == 0
 
 
 def test_missing_numbers():

@@ -113,16 +113,33 @@ def cer_with_wildcards(ref: str, parts: list[str], lengths: list[int]) -> float:
     return row[-1] / n if n else 0.0
 
 
+def _spellings(ref_text: str, hyp_text: str) -> list[str]:
+    """聞き取り結果の、読みが同じになりうる書き方。"""
+    from .jatext import DIGIT_NAMES, spell_letters
+
+    hyp = unicodedata.normalize("NFKC", hyp_text).replace("&", "アンド")
+    if any(n in ref_text for n in DIGIT_NAMES.values()):  # ブルックリン99 = ナイン-ナイン
+        hyp = re.sub(r"\d", lambda m: DIGIT_NAMES.get(m.group(), m.group()), hyp)
+    # 大文字の語は、1字ずつ読むもの(TV)と、単語として読むもの(MAX)がある
+    return list(dict.fromkeys([hyp, spell_letters(hyp), _CAPS.sub(lambda m: m[0].title(), hyp)]))
+
+
+_CAPS = re.compile(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])")
+
+
 def reading_cer(ref_text: str, hyp_text: str) -> float:
     """読みで比べた CER。カタカナの名前が英語で書き取られても、誤りにしない。"""
-    hyp = unicodedata.normalize("NFKC", hyp_text)
+    return min(_reading_cer(ref_text, h) for h in _spellings(ref_text, hyp_text))
+
+
+def _reading_cer(ref_text: str, hyp: str) -> float:
     found = [
         m
         for m in _ENGLISH.finditer(hyp)
         if re.search("[a-z]", m.group()) and len(m.group()) > 2  # NPR などは読みで比べられる
     ]
     if not found or not re.search("[ァ-ヴ]{2}", ref_text):
-        return cer(reading(ref_text), reading(hyp_text))
+        return cer(reading(ref_text), reading(hyp))
     ends = [0, *(m.end() for m in found)]
     starts = [*(m.start() for m in found), len(hyp)]
     parts = [

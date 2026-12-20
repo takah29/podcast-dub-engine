@@ -16,6 +16,7 @@ from dub_core.schemas import Qc, Ref, Refs, Translation, TtsSegment, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.cer import missing_numbers, reading_cer
 from dub_core.stagelib.jatext import (
+    fix_misread,
     kana_for_missed,
     kanji_numbers,
     rare_kanji_to_kana,
@@ -51,7 +52,7 @@ VOICE_KEYS = {"preset", "ref", "text", "design", "style"}
 # 音声そのものは変えない設定。文ごとの使い回しの判定には含めない
 NOT_IN_KEY = {"voices", "default_voice", "min_ref_sec", "rate_retry", "rate_band"}
 VOICES_DIR = Path(__file__).resolve().parent.parent / "voices"
-HIGH_SPEAKER, HIGH_PRESET = 170, 200  # これ以上の高さ(Hz)を、高い声の話者 / 高い声の手本とみなす
+HIGH_SPEAKER, HIGH_PRESET = 158, 200  # これ以上の高さ(Hz)を、高い声の話者 / 高い声の手本とみなす
 PITCH_LIMIT = 0.3  # 手本との高さの隔たり(オクターブ)。これを超えたら、声が崩れたとみなす
 
 
@@ -354,10 +355,17 @@ class TtsAdapter(Adapter):
             "duration": round(sum(s.duration for s in out), 1),
         }
 
+    def _spoken(self, text: str) -> str:
+        """モデルに渡す文。読み間違えやすい語と数字の書き方を変える。"""
+        text = rare_kanji_to_kana(fix_misread(text))
+        return kanji_numbers(text) if self.p["kanji_numbers"] else text
+
     def _key(self, name: str, job: Job) -> str:
         ref = self.ctx.path(job.ref.path).read_bytes() if job.ref.path else b""
         p = {k: v for k, v in self.p.items() if k not in NOT_IN_KEY}
-        raw = json.dumps([name, job.text, job.ref.text, p], sort_keys=True, ensure_ascii=False)
+        raw = json.dumps(
+            [name, self._spoken(job.text), job.ref.text, p], sort_keys=True, ensure_ascii=False
+        )
         raw += job.style
         return hashlib.sha256(raw.encode() + ref).hexdigest()
 
@@ -420,8 +428,7 @@ class TtsAdapter(Adapter):
 
     def _try(self, job: Job, rel: str, judge: Judge, seed: int) -> TtsSegment:
         dst, tmp = self.ctx.path(rel), self.ctx.path("tts", "_try.wav")
-        text = rare_kanji_to_kana(job.text)
-        text = kanji_numbers(text) if self.p["kanji_numbers"] else text
+        text = self._spoken(job.text)
         ref_path = self.ctx.path(job.ref.path)
         if ref_path not in self.pitch:
             x, sr = sf.read(ref_path, dtype="float32", always_2d=True)

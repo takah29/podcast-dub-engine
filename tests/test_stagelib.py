@@ -5,8 +5,10 @@ from dub_core.schemas import DiarSegment, Span, Turn, Word
 from dub_core.stagelib.asrfix import fix_names, name_fixes, plausible_fix, spell_out_terms
 from dub_core.stagelib.cer import cer, cer_with_wildcards, edit_distance, normalize_reading
 from dub_core.stagelib.chunking import speech_chunks
+from dub_core.stagelib.idioms import idiom_notes
 from dub_core.stagelib.jatext import (
     finish,
+    fix_misread,
     kanji_numbers,
     long_kana_title,
     lost_names,
@@ -22,6 +24,7 @@ from dub_core.stagelib.tempo import medians, tempo
 from dub_core.stagelib.timeline import Clip, Gaps, layout, natural_pauses, utterance_spans
 from dub_core.stagelib.turns import (
     TurnParams,
+    answers_in_ads,
     assign_speakers,
     build_turns,
     join_split_ends,
@@ -314,6 +317,13 @@ def test_small_fixes():
         assert small_fixes(old, new) == (new if want else old)
 
 
+def test_fix_misread():
+    assert (
+        fix_misread("映画を観たり、観客と初動の興行収入を")
+        == "映画を見たり、観客と初動のこうぎょう収入を"
+    )
+
+
 def test_long_kana_title():
     title = "アンリライアブル・ボーイフレンド、カオティック・スーパーパワー、プルートクラッツ"
     assert long_kana_title(f"『{title}』という本")
@@ -501,3 +511,27 @@ def test_pauses_follow_the_original():
     clips = [Clip("a", "S1", "1", 1), Clip("a", "S1", "2", 1), Clip("b", "S2", "3", 1)]
     placed = layout(clips, Gaps(), pauses=got)
     assert [p.start for p in placed] == pytest.approx([0, 1.15, 2.55])
+
+
+def test_idiom_notes():
+    assert "大ウケ" in idiom_notes("They all get on the show and they destroy. And")[0]
+    assert "別れた" in idiom_notes("my wife and I at the time weren't married yet")[0]
+    assert "超える" in idiom_notes("It cost north of $5 million")[0]
+    for plain in ("Storms destroy houses.", "north of Boston", "all but one", "I like my lines"):
+        assert idiom_notes(plain) == []
+
+
+def test_answers_in_ads():
+    sents = [
+        ("A", "Hooper, what's the better question?"),
+        ("B", "How can I give to NPR?"),
+        ("A", "Consider donating shares."),
+        ("B", "Thanks."),
+        ("A", "Is it worth it?"),
+        ("X", "This message comes from Wise."),
+        ("B", "Yes."),
+    ]
+    assert answers_in_ads(sents, {1, 2, 5}) == {1, 2}
+    assert (
+        answers_in_ads([("A", "Why?"), ("B", "Our sponsor is Wise."), ("B", "So.")], {1}) == set()
+    )
