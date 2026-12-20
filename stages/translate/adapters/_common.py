@@ -499,6 +499,8 @@ class TranslateAdapter(Adapter):
             ja = re.sub(r"[(（][^)）]*[)）]", "", r["ja"]).strip()
         except (ValueError, KeyError):
             return None
+        if "\n" in ja:  # 前後の人の発話まで書いている
+            return None
         ja = unify_names(finish(spoken_form(ja)), self.names, self.people)
         return "" if r["ok"] or ja == old or re.search(r"[A-Za-z]{2,}", ja) else ja
 
@@ -509,6 +511,7 @@ class TranslateAdapter(Adapter):
             k
             for k, (_, ja) in plans.items()
             if numbers[k] <= set(re.findall(r"\d+", ja))
+            and "\n" not in ja  # 訳は1行。前後の発話まで書いた案は使わない
             and not new_doubling(done[k].ja, ja)
             and not lost_names(done[k].ja, ja)
         }
