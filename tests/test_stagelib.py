@@ -322,6 +322,7 @@ def test_spoken_form_common_words():
         spoken_form("YouTubeとChatGPT、ToDo")
         == "ユーチューブとチャットジーピーティー、トゥードゥー"
     )
+    assert spoken_form("\uff33\uff2e\uff2cは\uff13年") == "エスエヌエルは3年"
     assert spoken_form("ハルセン・ブアンCEOは") == "ハルセン・ブアン・シーイーオーは"
     assert spoken_form("これほど嬉しいことはないわ!") == "これほど嬉しいことはない!"
     assert spoken_form("ええ、こわ!") == "ええ、こわ!"

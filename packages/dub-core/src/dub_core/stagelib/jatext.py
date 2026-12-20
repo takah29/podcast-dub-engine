@@ -300,8 +300,13 @@ _WORD = re.compile(
 )
 
 
+# 全角の英数字 → 半角
+_HALF = {c + 0xFEE0: c for c in range(0x30, 0x7B) if chr(c).isalnum()}
+
+
 def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     """翻訳専用モデルの訳を、読み上げ用の表記にする(英字・通貨・記号を読みに直す)。"""
+    text = text.translate(_HALF)
     for k in sorted(terms or {}, key=len, reverse=True):
         # 前後が英数字のときは、別の語の一部なので触らない
         text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(k)}(?![A-Za-z0-9])", terms[k], text)
