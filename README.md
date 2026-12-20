@@ -115,11 +115,11 @@ stages:
 |---|---|
 | `prepare` | ASR 用と手本用の wav を作り、発話区間を検出する |
 | `asr` | 無音の位置で区切って認識し、単語ごとの時刻を付ける。公式文字起こしがあれば本文を差し替える |
-| `diarize` | 話者を分け、発話にまとめる。発言の途中の短い相づちは除いて前後をつなぐ |
+| `diarize` | 話者を分け、声の特徴で取り違えを直し、発話にまとめる。発言の途中の短い相づちは除いて前後をつなぐ |
 | `refs` | 話者ごとに、声の手本にする 8〜15 秒の区間を選ぶ |
 | `translate` | 広告を除き、話者の人物像と用語を決めてから、翻訳専用モデルの下訳を LLM が話し言葉に整える。最後に原文と突き合わせて、意味のずれを直す |
 | `tts` | 文ごとに読み上げ、聞き取り直して読みや数字が合わなければ作り直す |
-| `assemble` | 間を空けて並べ、音量を揃えて mp3 にする |
+| `assemble` | 元の会話に合わせた間を空けて並べ、音量を揃えて mp3 にする |
 
 既定のモデルは次のとおりです。
 
@@ -127,6 +127,7 @@ stages:
 |---|---|---|
 | `asr` | [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) | Apache 2.0 |
 | `diarize` | [Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) | OpenMDW 1.1 |
+| `diarize`(話者の見直し) | [TitaNet Large](https://huggingface.co/nvidia/speakerverification_en_titanet_large) | CC BY 4.0 |
 | `translate` | [PLaMo 3 Translate 8B](https://huggingface.co/pfnet/plamo-3-translate-8b-GGUF) | PLaMo Community License |
 | `translate` | [Gemma 4 26B A4B](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF) | Apache 2.0 |
 | `tts` | [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) | Apache 2.0 |
