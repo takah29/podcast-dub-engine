@@ -214,12 +214,17 @@ class TtsAdapter(Adapter):
         path = self.ctx.show_dir / "voices.yaml"
         saved = (yaml.safe_load(path.read_text("utf-8")) if path.exists() else None) or {}
         rest = []
-        for spk in refs:
+        # 覚えている声が2人で重なったら、先に覚えた人(たいてい司会)を残し、もう1人は選び直す
+        order = {name: i for i, name in enumerate(saved)}
+        given = {v.get("preset") for v in voices.values()}
+        for spk in sorted(refs, key=lambda s: order.get(names.get(s), len(order))):
             v = voices.setdefault(spk, {})
             if v.get("preset") or v.get("ref") or v.get("design"):
                 continue
-            if saved.get(names.get(spk)) in presets:
-                v["preset"] = saved[names[spk]]
+            mine = saved.get(names.get(spk))
+            if mine in presets and mine not in given:
+                v["preset"] = mine
+                given.add(mine)
             else:
                 rest.append(spk)
         taken = {v.get("preset") for v in voices.values()}

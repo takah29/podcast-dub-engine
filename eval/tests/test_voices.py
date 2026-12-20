@@ -125,6 +125,17 @@ def test_rare_kanji_become_kana():
     assert rare_kanji_to_kana("普通の漢字です") == "普通の漢字です"
 
 
+def test_remembered_voices_do_not_collide(tmp_path):
+    (tmp_path / "show").mkdir()
+    path = tmp_path / "show" / "voices.yaml"
+    path.write_text("Host: soft-female-1\nGuest: soft-female-1\n", "utf-8")
+    refs = {"S1": Ref(speaker="S1"), "S2": Ref(speaker="S2")}
+    voices: dict = {}
+    names = {"S1": "Guest", "S2": "Host"}
+    make(Fake, tmp_path, {})._fill_presets(voices, refs, names, {"S1": 9, "S2": 1})
+    assert voices["S2"]["preset"] == "soft-female-1" != voices["S1"]["preset"]
+
+
 def test_missed_words_become_kana():
     from dub_core.stagelib.cer import missing_numbers
     from dub_core.stagelib.jatext import kana_for_missed
