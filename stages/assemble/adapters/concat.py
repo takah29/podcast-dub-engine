@@ -1,4 +1,4 @@
-"""文の音声を発話順に並べ、-16 LUFS の mp3 と transcript.json を書き出す。"""
+"""文の音声を発話順に並べ、-16 LUFS の mp3 と transcript.json、字幕、対訳を書き出す。"""
 
 import json
 import os
@@ -11,6 +11,7 @@ import soundfile as sf
 import soxr
 from dub_core.schemas import Qc, Transcript, TranscriptItem, Translation, Turns
 from dub_core.stage_api import Adapter, StageContext
+from dub_core.stagelib.subtitles import bilingual_text, sentence_cues, to_srt
 from dub_core.stagelib.timeline import Clip, Gaps, layout, natural_pauses, utterance_spans
 
 
@@ -165,9 +166,25 @@ class AdapterImpl(Adapter):
                 )
             )
         dur = len(mix) / sr
-        Transcript(
+        transcript = Transcript(
             engine_version=ctx.req.engine_version, title=ctx.meta.title, duration=dur, items=out
-        ).save(ctx.path("transcript.json"))
+        )
+        transcript.save(ctx.path("transcript.json"))
+        text = {s.path: s.text for s in segs}
+        cues = sentence_cues(
+            [
+                (
+                    p.clip.utt_id,
+                    names.get(p.clip.speaker) or p.clip.speaker,
+                    p.start,
+                    p.end,
+                    text[p.clip.path],
+                )
+                for p in placed
+            ]
+        )
+        ctx.path("ja.srt").write_text(to_srt(cues), encoding="utf-8")
+        ctx.path("bilingual.txt").write_text(bilingual_text(transcript), encoding="utf-8")
         ctx.log(f"日本語音声 {dur:.0f} 秒")
         ctx.result.metrics = {"duration": dur}
 

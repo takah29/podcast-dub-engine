@@ -562,3 +562,41 @@ def test_answers_in_ads():
     assert (
         answers_in_ads([("A", "Why?"), ("B", "Our sponsor is Wise."), ("B", "So.")], {1}) == set()
     )
+
+
+def test_subtitles():
+    from dub_core.schemas import Transcript, TranscriptItem
+    from dub_core.stagelib.subtitles import bilingual_text, sentence_cues, srt_time, to_srt
+
+    assert srt_time(3725.0456) == "01:02:05,046"
+    cues = sentence_cues(
+        [
+            ("u1", "ボブ", 0.0, 1.5, "こんにちは。"),
+            ("u1", "ボブ", 1.65, 3.0, "元気?"),
+            ("u2", "アン", 3.3, 4.0, "元気。"),
+            ("u3", "アン", 4.2, 5.0, "あなたは?"),  # 同じ人が続けるなら名前は付けない
+        ]
+    )
+    assert [c.text for c in cues] == ["(ボブ)こんにちは。", "元気?", "(アン)元気。", "あなたは?"]
+    assert to_srt(cues[:2]) == (
+        "1\n00:00:00,000 --> 00:00:01,500\n(ボブ)こんにちは。\n\n"
+        "2\n00:00:01,650 --> 00:00:03,000\n元気?\n"
+    )
+
+    def item(i, **kw):
+        base = {"id": i, "speaker": "S1", "start": 0, "end": 1, "en": "Hi.", "ja": ""}
+        return TranscriptItem(**{**base, **kw})
+
+    tr = Transcript(
+        engine_version="0",
+        title="Ep",
+        duration=70,
+        items=[
+            item("u1", speaker_name="ボブ", ja="やあ。", ja_start=65.2),
+            item("u2", en="Mm-hmm.", skip=True, reason="backchannel"),
+            item("u3", speaker="S2", en="Buy socks.", skip=True, reason="ad"),
+        ],
+    )
+    assert bilingual_text(tr) == (
+        "Ep\n\n[01:05] ボブ\nやあ。\nHi.\n\n[--:--] S2(広告のため読み上げていません)\nBuy socks.\n"
+    )

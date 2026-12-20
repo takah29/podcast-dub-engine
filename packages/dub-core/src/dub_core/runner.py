@@ -56,7 +56,7 @@ STAGES: tuple[StageDef, ...] = (
     StageDef(
         "assemble",
         ("audio_orig.wav", "turns.json", "translation.json", "qc.json", "tts/"),
-        ("ja.mp3", "transcript.json"),
+        ("ja.mp3", "transcript.json", "ja.srt", "bilingual.txt"),
         uses_meta=True,
     ),
 )
