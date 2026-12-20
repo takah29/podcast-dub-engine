@@ -260,3 +260,19 @@ def other_hearing(text: str, start: float, end: float, words: list[Word]) -> str
     if [x for x in a if x] == [x for x in b[lo:hi] if x]:
         return None
     return " ".join(w.text for w in near[lo:hi])
+
+
+def move_speakers(
+    moved: list[tuple[float, float, str]], segs: list[DiarSegment], words: list[Word]
+) -> tuple[list[DiarSegment], list[Word]]:
+    """(開始, 終了, 話者) の範囲にある区間と単語の話者を付け替える。"""
+
+    def fix(items: list) -> list:
+        out = []
+        for x in items:
+            mid = (x.start + x.end) / 2
+            to = next((s for a, b, s in moved if a <= mid <= b), x.speaker)
+            out.append(x.model_copy(update={"speaker": to}))
+        return out
+
+    return fix(segs), fix(words)

@@ -6,12 +6,13 @@ from dub_core.stage_api import StageContext
 from huggingface_hub import hf_hub_download
 from nemo.collections.asr.models import SortformerEncLabelModel
 
-from ._common import TURN_DEFAULTS, DiarizeAdapter
+from ._common import COMMON_DEFAULTS, TURN_DEFAULTS, DiarizeAdapter
 
 
 class AdapterImpl(DiarizeAdapter):
     DEFAULTS = {
         **TURN_DEFAULTS,
+        **COMMON_DEFAULTS,
         "model": "nvidia/diar_streaming_sortformer_4spk-v2.1",
         # 一括処理なので、遅延は大きいが最も正確な設定(モデルカードの値)
         "chunk_len": 340,
@@ -23,7 +24,8 @@ class AdapterImpl(DiarizeAdapter):
 
     def fetch(self, log) -> None:
         repo = self.p["model"]
-        hf_hub_download(repo, f"{repo.split('/')[-1]}.nemo")
+        for r in filter(None, (repo, self.p["voice_model"])):
+            hf_hub_download(r, f"{r.split('/')[-1]}.nemo")
 
     def diarize(self, ctx: StageContext) -> tuple[str, list[DiarSegment]]:
         model = SortformerEncLabelModel.from_pretrained(self.p["model"]).eval().cuda()

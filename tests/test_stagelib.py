@@ -417,6 +417,19 @@ def test_different_people_are_not_merged():
     names = ["Jane Smith", "James Smith"]
     assert name_fixes("Jane Smith met James Smith and Joan Belez.", names, {}) == {}
     assert name_fixes("I'm Orin. And Tuffet?", ["Orin Ta", "Harlan Tuffet"], {}) == {}
+    assert (
+        name_fixes(
+            "Agentic Cyber Shopping Week",
+            [],
+            {"Agentic Cyber Shopping Week": "Agentic Cyber Monday"},
+        )
+        == {}
+    )
+    heard = {"Krista Fennholt's": "Chrystia Fennholt"}
+    assert (
+        fix_names("Krista Fennholt's book", name_fixes("Krista Fennholt's book", [], heard))
+        == "Chrystia Fennholt's book"
+    )
     assert name_fixes("The Grand Theft Auto 6 day", names, {"Auto 6": "Auto 5"}) == {}
 
 
