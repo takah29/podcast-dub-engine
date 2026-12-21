@@ -20,7 +20,7 @@ class AdapterImpl(TtsAdapter):
         "continuation": False,
         # True: 同じ発話の前の文の音声に続けて読ませる。文ごとに話し方が切り替わるのを抑える。
         # 2文目以降はやや速く、声もやや高くなる。False なら文ごとに別々に読む
-        "chain": True,
+        "chain": True,  # "first": 発話の最初の文に続けて読ませる(雑音や速さの癖が積み重ならない)
         "style": "",  # 話し方の指示(例: "relaxed, conversational tone")
         "cfg_value": 2.0,
         "timesteps": 10,

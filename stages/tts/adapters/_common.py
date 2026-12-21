@@ -333,11 +333,15 @@ class TtsAdapter(Adapter):
         cache = json.loads(cache_path.read_text("utf-8")) if cache_path.exists() else {}
         judge = Judge(self.p["judge"])
         out: list[TtsSegment] = []
+        head: TtsSegment | None = None  # 今の発話で最初に合格した文
         for n, job in enumerate(jobs, 1):
             last = out[-1] if out else None
-            if self.p.get("chain") and last and last.utt_id == job.utt_id and last.status == "ok":
+            if not last or last.utt_id != job.utt_id:
+                head = None
+            src = head if self.p.get("chain") == "first" else last
+            if self.p.get("chain") and src and src.utt_id == job.utt_id and src.status == "ok":
                 # 前の文の音声に続けて読ませ、勢いや声の張りを引き継ぐ
-                prev = (last.path, self._spoken(last.text), cache[last.path]["key"])
+                prev = (src.path, self._spoken(src.text), cache[src.path]["key"])
                 job = jobs[n - 1] = replace(job, prev=prev)
             rel = f"tts/{job.utt_id}_{job.index:02d}.wav"
             key = self._key(name, job)
@@ -349,6 +353,8 @@ class TtsAdapter(Adapter):
                 cache[rel] = {"key": key, "segment": seg.model_dump()}
                 cache_path.write_text(json.dumps(cache, ensure_ascii=False), "utf-8")
             out.append(seg)
+            if head is None and seg.status == "ok":
+                head = seg
             if n % 10 == 0 or n == len(jobs):
                 ctx.log(f"{n}/{len(jobs)} 文")
         self._even_out(jobs, out, judge, cache)
