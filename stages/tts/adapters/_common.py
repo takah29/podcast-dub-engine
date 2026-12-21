@@ -39,8 +39,11 @@ COMMON_DEFAULTS = {
     "kanji_numbers": True,  # 算用数字を漢数字にしてから読ませる
     "judge": "large-v3",  # 判定用 ASR。全候補の評価で同じものを使い続ける
     "seed": 0,
-    "rate_retry": 0.35,  # 話者の普段の速さからこの割合より外れた文は作り直す。0 なら見ない
-    "rate_band": 0.13,  # 残ったムラは、この割合に収まるように伸び縮みさせる。0 ならしない
+    "rate_retry": 0.25,  # 話者の普段の速さからこの割合より外れた文は作り直す。0 なら見ない
+    # 残ったムラを、この割合に収まるように再生速度で伸び縮みさせる。0 ならしない。
+    # 手本の複製と前の文に続けて読む方式で、ばらつきは元の英語の話者(13〜14%)より小さい 8〜10% になった。
+    # 伸び縮みは自然な緩急も削り、ゆっくり区切った文を速めると早口に聞こえるので、既定ではしない
+    "rate_band": 0.0,
     # 文を3つに分け、どこかが手本の高さからこれ(オクターブ)より外れたら作り直して、良い方を選ぶ。
     # 文全体は普通でも、出だしだけ甲高い文があるため。0 なら見ない
     "pitch_part_limit": 0.6,
@@ -433,7 +436,7 @@ class TtsAdapter(Adapter):
                     best = seg
                 else:
                     dst.write_bytes(old)
-                if off(speaker[i], best) <= self.p["rate_band"]:
+                if off(speaker[i], best) <= self.p["rate_retry"]:
                     break
             out[i] = best
             hit["segment"], hit["rate_checked"] = best.model_dump(), True
