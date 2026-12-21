@@ -212,3 +212,46 @@ def test_speaker_without_reference_uses_standard_voice(tmp_path):
 def test_chosen_voice_has_no_fallback(tmp_path):
     a = make(Fake, tmp_path, {})
     assert a._standard({"S1": Ref(speaker="S1")}, {"S1": {"preset": "soft-male-1"}}, {}) == {}
+
+
+def tone(sec, sr=16000):
+    return 0.3 * np.sin(np.arange(int(sr * sec)) * 0.2).astype(np.float32)
+
+
+def gap(sec, sr=16000):
+    return np.zeros(int(sr * sec), dtype=np.float32)
+
+
+def test_cut_after_carrier():
+    from dub_core.stagelib.carrier import cut_after_carrier
+
+    # 前置き(読点の短い間を含む)、文の間、短い文(読点の短い間を含む)
+    x = np.concatenate(
+        [gap(0.1), tone(0.3), gap(0.1), tone(0.5), gap(0.3), tone(0.2), gap(0.1), tone(0.3)]
+    )
+    for share in (0.3, 0.65, 0.9):  # 見込みがずれても、長い方の間で切る
+        y = cut_after_carrier(x, 16000, share)
+        assert y is not None and 0.7 < len(y) / 16000 < 0.8
+    assert cut_after_carrier(tone(1.0), 16000, 0.5) is None  # 間が無ければ切らない
+
+
+class SaysCarrier(Fake):
+    """前置きと文の間に無音を挟んで読むモデル。読ませた文を覚えておく。"""
+
+    def synthesize(self, job, ref_wav, seed):
+        self.texts.append(job.text)
+        if job.text.startswith(self.p["carrier"]):
+            return np.concatenate([tone(0.9), gap(0.3), tone(0.3)]), 16000
+        return tone(0.3), 16000
+
+
+@pytest.mark.parametrize(
+    ("size", "attempt", "with_carrier"), [(4, 0, True), (4, 1, False), (20, 0, False)]
+)
+def test_short_sentence_is_read_after_carrier(tmp_path, size, attempt, with_carrier):
+    a = make(SaysCarrier, tmp_path, {})
+    a.texts = []
+    job = Job("u1", 0, "デューン？", Ref(speaker="S1"))
+    x, _ = a._say(job, "デューン？", tmp_path / "r", 0, size, attempt)
+    assert a.texts == [a.p["carrier"] + "デューン？" if with_carrier else "デューン？"]
+    assert len(x) / 16000 < 0.5  # 前置きは切り落とされる

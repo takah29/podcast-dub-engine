@@ -14,6 +14,7 @@ import soxr
 import yaml
 from dub_core.schemas import Qc, Ref, Refs, Translation, TtsSegment, Turns
 from dub_core.stage_api import Adapter, StageContext
+from dub_core.stagelib.carrier import cut_after_carrier
 from dub_core.stagelib.cer import missing_numbers, reading_cer
 from dub_core.stagelib.jatext import (
     fix_misread,
@@ -48,6 +49,11 @@ COMMON_DEFAULTS = {
     # clone = 元の話者の声を複製する。手本が取れない話者と、読み上げに失敗した文は、同梱の声で代える
     "default_voice": "clone",
     "min_ref_sec": 3.0,  # 複製の手本がこれより短い話者は、同梱の声で読む
+    # ごく短い文(carrier_moras 拍以下)は、作り直しの1回おきに、この前置きに続けて読ませ、
+    # 文の間の無音で切り出す。単独で読ませると発音が崩れやすいため。空なら使わない。
+    # 短い文 12 種の試験で、合格率が単独 55% → 前置き付き 67%。文によって向き不向きがあるので交互にする
+    "carrier": "そうですね。",
+    "carrier_moras": 12,
 }
 VOICE_KEYS = {"preset", "ref", "text", "design", "style"}
 # 音声そのものは変えない設定。文ごとの使い回しの判定には含めない
@@ -434,6 +440,16 @@ class TtsAdapter(Adapter):
             seg.status = "fallback"
         return seg
 
+    def _say(self, job: Job, text: str, ref_path: Path, seed: int, size: int, attempt: int = 0):
+        """1回読ませる。ごく短い文は1回おきに前置きを付けて読ませ、切り出す。切れなければそのまま読む。"""
+        carrier = self.p["carrier"]
+        if carrier and size <= self.p["carrier_moras"] and attempt % 2 == 0:
+            x, sr = self.synthesize(replace(job, text=carrier + text), ref_path, seed)
+            head = moras(carrier)
+            if (y := cut_after_carrier(x, sr, head / (head + size))) is not None:
+                return y, sr
+        return self.synthesize(replace(job, text=text), ref_path, seed)
+
     def _try(self, job: Job, rel: str, judge: Judge, seed: int) -> TtsSegment:
         dst, tmp = self.ctx.path(rel), self.ctx.path("tts", "_try.wav")
         text = self._spoken(job.text)
@@ -448,7 +464,7 @@ class TtsAdapter(Adapter):
         for n in range(max(usual, self.p["failed_retries"]) + 1):
             if n > usual and best.cer <= self.p["cer_threshold"]:
                 break  # 合格なら、いつもの回数でやめる。不合格のままなら、もう少し粘る
-            x, sr = self.synthesize(replace(job, text=text), ref_path, seed + n)
+            x, sr = self._say(job, text, ref_path, seed + n, size, n)
             x = trim_silence(x, sr)
             sf.write(tmp, x, sr)
             heard = judge.hear(x, sr)
