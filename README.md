@@ -18,7 +18,7 @@
 ## はじめに
 
 ```bash
-git clone https://github.com/<owner>/podcast-dub-engine.git
+git clone https://github.com/takah29/podcast-dub-engine.git
 cd podcast-dub-engine
 uv run dub setup
 uv run dub run episode.mp3 --workdir work/ep1
@@ -31,10 +31,12 @@ uv run dub run episode.mp3 --workdir work/ep1
 ほかのプロジェクトからは、ライブラリとして import せず CLI として呼び出します。
 
 ```bash
-uv add "dub-core @ git+https://github.com/<owner>/podcast-dub-engine@<tag>#subdirectory=packages/dub-core"
+uv add "dub-core @ git+https://github.com/takah29/podcast-dub-engine@main#subdirectory=packages/dub-core"
 uv run dub setup
 uv run dub run episode.mp3 --workdir work/ep1 --show-dir shows/my-show --meta meta.json
 ```
+
+版を固定するときは、`@main` の代わりにコミットを指定してください。
 
 `dub setup` は、ステージごとの仮想環境を `${XDG_DATA_HOME:-~/.local/share}/dub/envs/<版>/` に作り、使うモデルを Hugging Face のキャッシュに取得します。モデルどうしの依存が衝突しないよう、環境もプロセスもステージごとに分かれています。
 
