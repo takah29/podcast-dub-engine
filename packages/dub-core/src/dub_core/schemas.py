@@ -154,6 +154,10 @@ class Translation(Doc):
     model: str
     speakers: list[SpeakerStyle] = Field(default_factory=list)
     items: list[TranslationItem]
+    readings: dict[str, str] = Field(
+        default_factory=dict,
+        description="辞書の読みが誤っていた語と、確かめた読み(カタカナ)。読み上げでかなにする",
+    )
 
 
 # ---- 6 tts ---------------------------------------------------------------------------

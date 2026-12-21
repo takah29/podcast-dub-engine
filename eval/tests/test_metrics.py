@@ -4,7 +4,7 @@ import random
 import pytest
 from dub_core.schemas import DiarSegment, Span, Word
 from dub_core.stagelib.cer import missing_numbers, reading, reading_cer
-from dub_core.stagelib.jatext import missed_nouns
+from dub_core.stagelib.jatext import apply_readings, kanji_words, missed_nouns
 from dub_eval import judge
 from dub_eval.diar import der
 from dub_eval.scorer import rtf
@@ -158,3 +158,21 @@ def test_missed_nouns():
     text = "彼らの仕事を奪うなんて、不公平ですからね。"
     assert missed_nouns(text, "彼らの仕事を奪うなんて公平ですからね。") == ["不公平"]
     assert missed_nouns(text, "彼らの仕事をうばうなんて不公平ですからね") == []
+
+
+def test_kanji_words_join_unknown_compounds():
+    # 辞書に無い語は1字ずつに分かれて読まれる。つなげて1語として確かめに回す
+    words = dict(kanji_words("『人新世のマルタス』の著者です。"))
+    assert words["人新世"] == "ヒトシンヨ"
+    assert "著者" in words and "マルタス" not in words
+    assert "脱成長共産主義" in dict(kanji_words("脱成長共産主義というアイデア"))
+    assert kanji_words("3人で行った") == []  # 数は含めない
+
+
+def test_readings_fix_check_and_speech():
+    readings = {"人新世": "ヒトシンセイ"}
+    said = apply_readings("人新世のマルタス", readings)
+    assert said == "ひとしんせいのマルタス"
+    # 書き取りに漢字で出ても、確かめた読みで比べれば合う。誤った読みは合わない
+    assert reading_cer(said, apply_readings("人新世のマルタス", readings)) == 0
+    assert reading_cer(said, apply_readings("ひとしんよのマルタス", readings)) > 0

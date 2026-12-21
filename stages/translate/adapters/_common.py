@@ -13,10 +13,12 @@ import yaml
 from dub_core.schemas import Asr, SpeakerStyle, Translation, TranslationItem, Turn, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.asrfix import fix_names, name_fixes, plausible_fix, spell_out_terms
+from dub_core.stagelib.cer import normalize_reading
 from dub_core.stagelib.idioms import idiom_notes
 from dub_core.stagelib.jatext import (
     changes,
     finish,
+    kanji_words,
     long_kana_title,
     lost_names,
     lost_numbers,
@@ -42,6 +44,8 @@ COMMON_DEFAULTS = {
     "review_passes": 2,  # 見直しで問題を探す回数。1回では見逃しがあるので、乱数を変えて繰り返す
     "review": True,  # 訳し終えてから原文と突き合わせ、意味のずれた訳だけを直す
     "fix_source": False,  # 訳す前に、英語の認識誤りを LLM に直させる
+    # 訳文の漢字の語の、辞書の読みを LLM に確かめさせる。誤っていた語は、読み上げでかなにする
+    "readings": True,
 }
 
 
@@ -107,6 +111,7 @@ class TranslateAdapter(Adapter):
             if self.p["review"]:
                 self._review(todo, done, self._brief_text(speakers, terms))
                 self._proofread(done)
+            readings = self._readings(done) if self.p["readings"] else {}
         finally:
             self.stop()
         items = [
@@ -123,7 +128,9 @@ class TranslateAdapter(Adapter):
             for t in turns
         ]
         model = self.model_name(model)
-        Translation(model=model, speakers=speakers, items=items).save(ctx.path("translation.json"))
+        Translation(model=model, speakers=speakers, items=items, readings=readings).save(
+            ctx.path("translation.json")
+        )
         ctx.result.models = [model]
         ctx.result.metrics = {
             "translated": sum(not i.skip for i in items),
@@ -134,6 +141,7 @@ class TranslateAdapter(Adapter):
             "repairs": self.repairs,
             "source_fixes": self.fixed,
             "review_fixes": self.reviewed,
+            "readings": len(readings),
         }
 
     def model_name(self, started: str) -> str:
@@ -426,6 +434,63 @@ class TranslateAdapter(Adapter):
             if ja != done[k].ja:
                 self.ctx.log(f"字句を校正: {k} {changes(done[k].ja, ja)}")
                 done[k] = done[k].model_copy(update={"ja": ja})
+
+    def _readings(self, done: dict[str, TranslationItem], batch: int = 40) -> dict[str, str]:
+        """辞書の読みが誤っている語を LLM に挙げさせ、どちらの順に並べても選ばれた読みだけを採る。"""
+        seen: dict[str, tuple[str, str]] = {}  # 語 → (辞書の読み, 使われている文)
+        for i in done.values():
+            if not i.skip:
+                for word, read in kanji_words(i.ja):
+                    seen.setdefault(word, (read, i.ja))
+        words = list(seen)
+
+        def ask(part: list[str]) -> list[dict]:
+            lines = "\n".join(f"{w}\t{seen[w][0]}\t{seen[w][1]}" for w in part)
+
+            def check(d: dict) -> str | None:
+                bad = [f["word"] for f in d["fixes"] if f["word"] not in part]
+                bad += [
+                    f["reading"] for f in d["fixes"] if not re.fullmatch("[ァ-ヶー]+", f["reading"])
+                ]
+                return f"一覧に無い語か、カタカナでない読みがあります: {bad[:3]}" if bad else None
+
+            try:
+                return self._json(
+                    P.READ_SYSTEM,
+                    P.READ_USER.format(lines=lines),
+                    P.read_schema(),
+                    check,
+                    steady=True,
+                )["fixes"]
+            except RuntimeError:
+                return []
+
+        parts = [words[n : n + batch] for n in range(0, len(words), batch)]
+        plans = {
+            f["word"]: f["reading"]
+            for fixes in self._map(ask, parts)
+            for f in fixes
+            if normalize_reading(f["reading"]) != normalize_reading(seen[f["word"]][0])
+        }
+
+        def agreed(word: str) -> bool:
+            old, new, sentence = seen[word][0], plans[word], seen[word][1]
+            for a, b, want in ((old, new, "B"), (new, old, "A")):
+                user = P.READ_PICK_USER.format(word=word, sentence=sentence, a=a, b=b)
+                try:
+                    raw = self.ask(P.READ_SYSTEM, user, P.pick_schema(), 0, steady=True)
+                    if json.loads(raw)["answer"] != want:
+                        return False
+                except (ValueError, KeyError):
+                    return False
+            return True
+
+        todo = sorted(plans)
+        out = {w: plans[w] for w, ok in zip(todo, self._map(agreed, todo), strict=True) if ok}
+        for w in todo:
+            mark = "読みを修正" if w in out else "読みの修正案を見送り"
+            self.ctx.log(f"{mark}: {w} {seen[w][0]} → {plans[w]}")
+        return out
 
     def _short_fixes(
         self, turns, done, brief, only: set[str] | None = None

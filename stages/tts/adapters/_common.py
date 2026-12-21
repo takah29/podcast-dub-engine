@@ -17,6 +17,7 @@ from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.carrier import cut_after_carrier
 from dub_core.stagelib.cer import missing_numbers, reading_cer
 from dub_core.stagelib.jatext import (
+    apply_readings,
     fix_misread,
     kana_for_missed,
     kanji_numbers,
@@ -155,6 +156,7 @@ def assign_presets(
 
 
 class TtsAdapter(Adapter):
+    readings: dict[str, str] = {}  # run で、訳と一緒に読み込む
     STYLE = False  # 話し方の指示を文で受け取れるか
 
     def fetch(self, log) -> None:
@@ -296,6 +298,9 @@ class TtsAdapter(Adapter):
         refs = {r.speaker: r for r in Refs.load(ctx.path("refs.json")).refs}
         tr = Translation.load(ctx.path("translation.json"))
         names = {s.speaker: s.name for s in tr.speakers if s.name}
+        self.readings = (
+            tr.readings
+        )  # 辞書の読みが誤っていた語。かなで渡し、検査でも同じ読みで比べる
         weight: dict[str, float] = {}
         for it in tr.items:
             if not it.skip:
@@ -384,6 +389,7 @@ class TtsAdapter(Adapter):
 
     def _spoken(self, text: str) -> str:
         """モデルに渡す文。読み間違えやすい語と数字の書き方を変える。"""
+        text = apply_readings(text, self.readings)
         text = rare_kanji_to_kana(fix_misread(text))
         return kanji_numbers(text) if self.p["kanji_numbers"] else text
 
@@ -484,7 +490,12 @@ class TtsAdapter(Adapter):
             x = trim_silence(x, sr)
             sf.write(tmp, x, sr)
             heard = judge.hear(x, sr)
-            c = reading_cer(job.text, heard)
+            # 書き取りに漢字で出た語も、確かめた読みで比べる(人新世 → ひとしんせい)
+            said, got = (
+                apply_readings(job.text, self.readings),
+                apply_readings(heard, self.readings),
+            )
+            c = reading_cer(said, got)
             if numbers := missing_numbers(job.text, heard):
                 c += 1.0  # 数字の読み違いは、字数が少なくても意味が変わるので不合格にする
                 self.ctx.log(f"{rel}: 数字 {numbers} が聞き取れない")
@@ -495,7 +506,7 @@ class TtsAdapter(Adapter):
             if drift > PITCH_LIMIT:
                 c += min(drift, 1.0) / 2
             # 1語だけの読み違いは、合否は変えずに作り直す。同じくらいなら、読み違いの無い方を選ぶ
-            s = c + (MISSED if missed_nouns(job.text, heard) else 0.0)
+            s = c + (MISSED if missed_nouns(said, got) else 0.0)
             if s < score:
                 score = s
                 tmp.replace(dst)

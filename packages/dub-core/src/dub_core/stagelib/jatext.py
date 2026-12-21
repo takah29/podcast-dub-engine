@@ -128,6 +128,39 @@ def rare_kanji_to_kana(text: str) -> str:
     return text
 
 
+def kanji_words(text: str) -> list[tuple[str, str]]:
+    """漢字を含む名詞のまとまり(続く名詞・接頭詞・接尾をつなげる)と、pyopenjtalk の読み(カタカナ)。
+
+    辞書に無い語(人新世)は1字ずつに分かれ、字面から読みを推量される。つなげて1語として確かめる。
+    pyopenjtalk が要る。
+    """
+    import pyopenjtalk
+
+    out, word, read = [], "", ""
+
+    def flush() -> None:
+        if re.search("[\u4e00-\u9fff]", word) and re.fullmatch("[ァ-ヶー]+", read):
+            out.append((word, read))
+
+    for n in pyopenjtalk.run_frontend(text):
+        noun = n["pos"] == "名詞" and n["pos_group1"] != "数" and n["pos_group2"] != "助数詞"
+        part = noun or (n["pos"] == "接頭詞" and n["pos_group1"] == "名詞接続")
+        if part:
+            word, read = word + n["string"], read + n["read"]
+            continue
+        flush()
+        word, read = "", ""
+    flush()
+    return out
+
+
+def apply_readings(text: str, readings: dict[str, str]) -> str:
+    """読みを確かめて直した語を、かなで書く(長い語から)。"""
+    for word in sorted(readings, key=len, reverse=True):
+        text = text.replace(word, _hiragana(readings[word]))
+    return text
+
+
 def missed_nouns(text: str, heard: str) -> list[str]:
     """聞き取り結果に読みが出てこない漢字の名詞(3拍以上)。pyopenjtalk が要る。
 
