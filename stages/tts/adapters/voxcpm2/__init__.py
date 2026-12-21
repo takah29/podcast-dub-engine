@@ -18,6 +18,9 @@ class AdapterImpl(TtsAdapter):
         "model": "openbmb/VoxCPM2",
         # True: 手本の続きとして読ませる。声は最も似るが、英語の手本の発音が移りやすい
         "continuation": False,
+        # True: 同じ発話の前の文の音声に続けて読ませる。文ごとに話し方が切り替わるのを抑える。
+        # 2文目以降はやや速く、声もやや高くなる。False なら文ごとに別々に読む
+        "chain": True,
         "style": "",  # 話し方の指示(例: "relaxed, conversational tone")
         "cfg_value": 2.0,
         "timesteps": 10,
@@ -45,7 +48,9 @@ class AdapterImpl(TtsAdapter):
     def synthesize(self, job: Job, ref_wav: Path, seed: int) -> tuple[np.ndarray, int]:
         torch.manual_seed(seed)  # 2.0.3 の generate には seed が無い
         kw = {}
-        if self.p["continuation"] and job.ref.text:
+        if job.prev:
+            kw = {"prompt_wav_path": str(self.ctx.path(job.prev[0])), "prompt_text": job.prev[1]}
+        elif self.p["continuation"] and job.ref.text:
             kw = {"prompt_wav_path": str(ref_wav), "prompt_text": job.ref.text}
         style = job.style or self.p["style"]
         x = self.model.generate(

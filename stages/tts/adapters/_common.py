@@ -57,7 +57,7 @@ COMMON_DEFAULTS = {
 }
 VOICE_KEYS = {"preset", "ref", "text", "design", "style"}
 # 音声そのものは変えない設定。文ごとの使い回しの判定には含めない
-NOT_IN_KEY = {"voices", "default_voice", "min_ref_sec", "rate_retry", "rate_band"}
+NOT_IN_KEY = {"voices", "default_voice", "min_ref_sec", "rate_retry", "rate_band", "chain"}
 VOICES_DIR = Path(__file__).resolve().parent.parent / "voices"
 HIGH_SPEAKER, HIGH_PRESET = 158, 200  # これ以上の高さ(Hz)を、高い声の話者 / 高い声の手本とみなす
 MISSED = 0.051  # 読み違えた語があるときに足す。目標(cer_target)を必ず超えるようにする
@@ -78,6 +78,8 @@ class Job:
     text: str
     ref: Ref
     style: str = ""
+    # 続きとして読ませる、同じ発話の前の文(音声, 文, その文の使い回しの鍵)
+    prev: tuple[str, str, str] | None = None
 
 
 def trim_silence(x: np.ndarray, sr: int, pad: float = 0.03) -> np.ndarray:
@@ -332,6 +334,11 @@ class TtsAdapter(Adapter):
         judge = Judge(self.p["judge"])
         out: list[TtsSegment] = []
         for n, job in enumerate(jobs, 1):
+            last = out[-1] if out else None
+            if self.p.get("chain") and last and last.utt_id == job.utt_id and last.status == "ok":
+                # 前の文の音声に続けて読ませ、勢いや声の張りを引き継ぐ
+                prev = (last.path, self._spoken(last.text), cache[last.path]["key"])
+                job = jobs[n - 1] = replace(job, prev=prev)
             rel = f"tts/{job.utt_id}_{job.index:02d}.wav"
             key = self._key(name, job)
             hit = cache.get(rel)
@@ -381,6 +388,9 @@ class TtsAdapter(Adapter):
             [name, self._spoken(job.text), job.ref.text, p], sort_keys=True, ensure_ascii=False
         )
         raw += job.style
+        if job.prev:
+            # 前の文の音声ではなく鍵を使う。速さをならすために前の文だけ作り直しても、この文は使い回す
+            raw += job.prev[1] + job.prev[2]
         return hashlib.sha256(raw.encode() + ref).hexdigest()
 
     def _even_out(self, jobs, out: list[TtsSegment], judge: Judge, cache: dict) -> None:
