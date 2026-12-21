@@ -29,6 +29,7 @@ def calmness(x: np.ndarray, sr: int, words: int) -> tuple[float, float, float, f
     if len(f0) < 20:
         return None
     st = 12 * np.log2(f0 / np.median(f0))
+    st = st[np.abs(st) < 7]  # 半オクターブ以上離れた値は、倍や半分に測り違えたものとみなす
     n = int(sr * 0.016)
     db = 10 * np.log10((x[: len(x) // n * n].reshape(-1, n) ** 2).mean(1) + 1e-12)
     db = db[db > db.max() - 30]
