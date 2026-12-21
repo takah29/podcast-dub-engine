@@ -9,13 +9,19 @@ LOW, HIGH = 65.0, 400.0
 
 def median_pitch(x: np.ndarray, sr: int) -> float | None:
     """声の高さの中央値(Hz)。はっきり声が出ている所が少なければ None。"""
+    f0 = pitch_track(x, sr)
+    return float(np.median(f0)) if len(f0) >= 5 else None
+
+
+def pitch_track(x: np.ndarray, sr: int) -> np.ndarray:
+    """はっきり声が出ている 20ms ごとの高さ(Hz)。"""
     step = max(1, sr // 8000)
     x = np.asarray(x, dtype=np.float32)
     x = x[: len(x) // step * step].reshape(-1, step).mean(1)  # 粗い間引き。高さを測るには足りる
     sr = sr // step
     n, hop = int(sr * 0.05), int(sr * 0.02)
     if len(x) < n * 4:
-        return None
+        return np.zeros(0)
     f = np.lib.stride_tricks.sliding_window_view(x, n)[::hop]
     f = f - f.mean(1, keepdims=True)
     power = (f**2).sum(1)
@@ -32,8 +38,7 @@ def median_pitch(x: np.ndarray, sr: int) -> float | None:
     for _ in range(sr // 400):  # 採った所から、山の頂上まで登る
         up = np.minimum(k + 1, r.shape[1] - 1)
         k = np.where(r[np.arange(len(r)), up] > r[np.arange(len(r)), k], up, k)
-    voiced = peak > 0.6
-    return float(np.median(sr / (a + k[voiced]))) if voiced.sum() >= 5 else None
+    return sr / (a + k[peak > 0.6])
 
 
 def octaves(a: float | None, b: float | None) -> float:
