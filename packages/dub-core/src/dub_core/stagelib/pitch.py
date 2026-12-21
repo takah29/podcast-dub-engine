@@ -41,6 +41,20 @@ def pitch_track(x: np.ndarray, sr: int) -> np.ndarray:
     return sr / (a + k[peak > 0.6])
 
 
+def part_drift(f0: np.ndarray, ref: float | None, parts: int = 3) -> float:
+    """文を parts 個に分けたとき、手本の高さから最も離れた部分の隔たり(オクターブ)。
+
+    文全体の中央値は普通でも、出だしだけ甲高い文がある。測れる所が少なければ 0。
+    """
+    if not ref or len(f0) < 5 * parts:
+        return 0.0
+    n = len(f0)
+    return max(
+        abs(float(np.log2(np.median(f0[i * n // parts : (i + 1) * n // parts]) / ref)))
+        for i in range(parts)
+    )
+
+
 def octaves(a: float | None, b: float | None) -> float:
     """2つの高さの隔たり(オクターブ)。測れなければ 0。"""
     return abs(float(np.log2(a / b))) if a and b else 0.0

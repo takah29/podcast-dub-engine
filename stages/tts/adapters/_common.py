@@ -25,7 +25,7 @@ from dub_core.stagelib.jatext import (
     rare_kanji_to_kana,
     split_sentences,
 )
-from dub_core.stagelib.pitch import median_pitch, octaves
+from dub_core.stagelib.pitch import median_pitch, octaves, part_drift, pitch_track
 from dub_core.stagelib.tempo import medians, moras, rate, tempo
 
 COMMON_DEFAULTS = {
@@ -41,6 +41,9 @@ COMMON_DEFAULTS = {
     "seed": 0,
     "rate_retry": 0.35,  # 話者の普段の速さからこの割合より外れた文は作り直す。0 なら見ない
     "rate_band": 0.13,  # 残ったムラは、この割合に収まるように伸び縮みさせる。0 ならしない
+    # 文を3つに分け、どこかが手本の高さからこれ(オクターブ)より外れたら作り直して、良い方を選ぶ。
+    # 文全体は普通でも、出だしだけ甲高い文があるため。0 なら見ない
+    "pitch_part_limit": 0.6,
     # 話者の名前か記号(S1 など)→ 声の指定。書いていない話者は、元の音声から選んだ手本を使う。
     #   preset: 同梱の声の名前(stages/tts/voices/)
     #   ref: 手本にする音声ファイル(5〜20 秒)、text: その書き起こし
@@ -502,11 +505,16 @@ class TtsAdapter(Adapter):
             if len(x) / sr > 0.8 + 0.25 * size:
                 c += 0.5  # 文の長さに対して長すぎる。息やうなり声が付いている
             # 声の高さが手本から大きく外れたら、別人の声に聞こえる。短い文は測り違えるので見ない
-            drift = octaves(median_pitch(x, sr), self.pitch[ref_path]) if len(x) > 1.5 * sr else 0.0
+            f0 = pitch_track(x, sr) if len(x) > 1.5 * sr else np.zeros(0)
+            drift = octaves(float(np.median(f0)), self.pitch[ref_path]) if len(f0) >= 5 else 0.0
             if drift > PITCH_LIMIT:
                 c += min(drift, 1.0) / 2
-            # 1語だけの読み違いは、合否は変えずに作り直す。同じくらいなら、読み違いの無い方を選ぶ
+            # 1語だけの読み違いと、出だしなど一部だけ高さが外れた文は、合否は変えずに作り直す。
+            # 同じくらいなら、それの無い方を選ぶ
             s = c + (MISSED if missed_nouns(said, got) else 0.0)
+            part = part_drift(f0, self.pitch[ref_path])
+            if self.p["pitch_part_limit"] and part > self.p["pitch_part_limit"]:
+                s += min(part, 1.0) / 2
             if s < score:
                 score = s
                 tmp.replace(dst)

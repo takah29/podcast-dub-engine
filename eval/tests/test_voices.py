@@ -19,7 +19,7 @@ from adapters._common import (
     load_presets,
 )
 from dub_core.schemas import Ref
-from dub_core.stagelib.pitch import median_pitch, octaves
+from dub_core.stagelib.pitch import median_pitch, octaves, part_drift, pitch_track
 
 NAMES = {"S1": "Alex Host", "S2": ""}
 
@@ -255,3 +255,17 @@ def test_short_sentence_is_read_after_carrier(tmp_path, size, attempt, with_carr
     x, _ = a._say(job, "デューン？", tmp_path / "r", 0, size, attempt)
     assert a.texts == [a.p["carrier"] + "デューン？" if with_carrier else "デューン？"]
     assert len(x) / 16000 < 0.5  # 前置きは切り落とされる
+
+
+def test_part_drift_finds_a_shrill_start():
+    sr = 16000
+
+    def tone(hz, sec):
+        return np.sin(2 * np.pi * hz * np.arange(int(sr * sec)) / sr).astype(np.float32)
+
+    steady = pitch_track(np.r_[tone(130, 3)], sr)
+    shrill = pitch_track(np.r_[tone(225, 1), tone(130, 2)], sr)  # 出だしだけ 0.8 オクターブ高い
+    assert part_drift(steady, 130) < 0.05
+    assert part_drift(shrill, 130) > 0.7
+    assert octaves(float(np.median(shrill)), 130) < 0.3  # 文全体の中央値では見つからない
+    assert part_drift(steady[:5], 130) == 0.0 and part_drift(steady, None) == 0.0
