@@ -84,6 +84,36 @@ def test_missing_numbers():
     assert missing_numbers("今日は3人です", "今日は三人です") == []
 
 
+@pytest.mark.parametrize(
+    "ref, hyp",
+    [
+        ("手口は1001通りもある", "手口は千一通りもある"),
+        ("2兆6000億ドルもの時価総額", "2兆6千億ドルもの時価総額"),
+        ("2004年のこと", "二〇〇四年のこと"),
+        ("2000人", "二千人"),
+        ("6万5000人", "6万5千人"),
+        ("6万5000人", "六万五千人"),
+        ("1万人", "一万人"),
+        ("13.5パーセント", "十三点五パーセント"),
+        ("3人で千葉へ", "三人で千葉へ"),  # 数字でない「千」があっても、読みで探す
+    ],
+)
+def test_numbers_heard_in_kanji(ref, hyp):
+    assert missing_numbers(ref, hyp) == []
+
+
+@pytest.mark.parametrize(
+    "ref, hyp, missing",
+    [
+        ("手口は1001通りもある", "手口は千二通りもある", ["1001"]),
+        ("2兆6000億ドル", "2兆6百億ドル", ["6000"]),
+        ("6万5000人", "六万人", ["65000"]),
+    ],
+)
+def test_wrong_numbers_heard_in_kanji(ref, hyp, missing):
+    assert missing_numbers(ref, hyp) == missing
+
+
 def test_drop_untranscribed():
     ref = "hello i am neil let us start the show".split()
     promo = "you can find our new video version online".split()
