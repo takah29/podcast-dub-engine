@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 import yaml
@@ -191,3 +192,56 @@ def test_clean_environ_drops_system_cuda(tmp_path, monkeypatch):
     assert "PYTHONPATH" not in env
     monkeypatch.setenv("LD_LIBRARY_PATH", str(cuda))
     assert "LD_LIBRARY_PATH" not in clean_environ()
+
+
+def _half_then_fail(monkeypatch, name: str) -> None:
+    """name で始まるファイルへの書き込みを、半分書いたところで失敗させる。"""
+    text = Path.write_text
+
+    def write_text(self, s, *a, **k):
+        if self.name.startswith(name):
+            text(self, s[: len(s) // 2], *a, **k)
+            raise OSError("書き込みの途中で止まった")
+        return text(self, s, *a, **k)
+
+    monkeypatch.setattr(Path, "write_text", write_text)
+
+
+def test_write_atomic_keeps_the_old_content_when_writing_fails(tmp_path, monkeypatch):
+    from dub_core.fsutil import write_atomic
+
+    path = tmp_path / "dict.yaml"
+    write_atomic(path, "a: 1\n")
+    assert path.read_text("utf-8") == "a: 1\n"
+    with monkeypatch.context() as m:
+        _half_then_fail(m, "dict.yaml")
+        with pytest.raises(OSError):
+            write_atomic(path, "a: 1\nb: 2\n")
+    assert path.read_text("utf-8") == "a: 1\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["dict.yaml"]  # 一時ファイルも残さない
+    write_atomic(path, b"b: 2\n")
+    assert path.read_bytes() == b"b: 2\n"
+
+
+def test_doc_save_keeps_the_old_content_when_writing_fails(tmp_path, monkeypatch):
+    from dub_core.schemas import Refs
+
+    path = tmp_path / "refs.json"
+    Refs(refs=[]).save(path)
+    before = path.read_bytes()
+    with monkeypatch.context() as m:
+        _half_then_fail(m, "refs.json")
+        with pytest.raises(OSError):
+            Refs.model_validate({"refs": [{"speaker": "S1"}]}).save(path)
+    assert path.read_bytes() == before
+    assert Refs.load(path).refs == []
+
+
+def test_replace_durably_moves_the_file(tmp_path):
+    from dub_core.fsutil import replace_durably
+
+    src, dst = tmp_path / "a.wav", tmp_path / "b.wav"
+    src.write_bytes(b"new")
+    dst.write_bytes(b"old")
+    replace_durably(src, dst)
+    assert dst.read_bytes() == b"new" and not src.exists()

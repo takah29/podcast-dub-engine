@@ -11,6 +11,8 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .fsutil import write_atomic
+
 SCHEMA_VERSION = 1
 
 
@@ -25,11 +27,7 @@ class Doc(BaseModel):
 
     def save(self, path: str | Path) -> None:
         """途中で落ちても壊れたファイルを残さないよう、一時ファイル経由で置き換える。"""
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8")
-        tmp.replace(path)
+        write_atomic(path, self.model_dump_json(indent=2) + "\n")
 
 
 class Part(BaseModel):

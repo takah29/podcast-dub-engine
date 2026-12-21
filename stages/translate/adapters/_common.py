@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
+from dub_core.fsutil import write_atomic
 from dub_core.schemas import Asr, SpeakerStyle, Translation, TranslationItem, Turn, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.asrfix import fix_names, name_fixes, plausible_fix, spell_out_terms
@@ -238,9 +239,7 @@ class TranslateAdapter(Adapter):
         added = {k: v for k, v in new.items() if k not in saved}
         if added:
             text = yaml.safe_dump({**saved, **added}, allow_unicode=True, sort_keys=False)
-            path.write_text(
-                "# 読み方辞書(英語: 読み)。手で直した内容は上書きしない\n" + text, "utf-8"
-            )
+            write_atomic(path, "# 読み方辞書(英語: 読み)。手で直した内容は上書きしない\n" + text)
         return speakers, {**new, **saved, **m.glossary}
 
     @staticmethod

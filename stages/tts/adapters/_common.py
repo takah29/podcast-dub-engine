@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from abc import abstractmethod
 from dataclasses import dataclass, replace
@@ -12,6 +13,7 @@ import numpy as np
 import soundfile as sf
 import soxr
 import yaml
+from dub_core.fsutil import replace_durably, write_atomic
 from dub_core.schemas import Qc, Ref, Refs, Translation, TtsSegment, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.carrier import cut_after_carrier
@@ -233,7 +235,9 @@ class TtsAdapter(Adapter):
             if x is None:
                 x, sr = self.design(v["design"])
                 x = trim_silence(x, sr)
-            sf.write(dst, x / max(float(np.abs(x).max()), 1e-6) * 0.9, sr)
+            buf = io.BytesIO()
+            sf.write(buf, x / max(float(np.abs(x).max()), 1e-6) * 0.9, sr, format="WAV")
+            write_atomic(dst, buf.getvalue())  # 途中で止まった音声を、次の回から使わない
         return Ref(speaker=spk, path=str(dst), text=text, duration=sf.info(dst).duration)
 
     def _fill_presets(self, voices: dict, refs: dict[str, Ref], names: dict, weight: dict) -> None:
@@ -268,9 +272,7 @@ class TtsAdapter(Adapter):
                 saved[names[spk]] = name
         if rest:
             text = yaml.safe_dump(saved, allow_unicode=True, sort_keys=False)
-            path.write_text(
-                "# 話者ごとの声。書き換えると、次の回からその声になる\n" + text, "utf-8"
-            )
+            write_atomic(path, "# 話者ごとの声。書き換えると、次の回からその声になる\n" + text)
         for spk in refs:
             if v := voices[spk].get("preset"):
                 self.ctx.log(f"{names.get(spk) or spk} の声: {v}")
@@ -340,8 +342,7 @@ class TtsAdapter(Adapter):
             )
         ]
         ctx.path("tts").mkdir(exist_ok=True)
-        cache_path = ctx.path("tts", "_cache.json")
-        cache = json.loads(cache_path.read_text("utf-8")) if cache_path.exists() else {}
+        cache = self._load_cache()
         judge = Judge(self.p["judge"])
         out: list[TtsSegment] = []
         head: TtsSegment | None = None  # 今の発話で最初に合格した文
@@ -360,9 +361,12 @@ class TtsAdapter(Adapter):
             if hit and hit["key"] == key and ctx.path(rel).exists():
                 seg = TtsSegment.model_validate(hit["segment"])
             else:
+                # 記録は、wav と一致するものだけを残す。作り直しの途中で止まれば、次もこの文を作り直す
+                if cache.pop(rel, None) is not None:
+                    self._save_cache(cache)
                 seg = self._make(job, rel, judge)
                 cache[rel] = {"key": key, "segment": seg.model_dump()}
-                cache_path.write_text(json.dumps(cache, ensure_ascii=False), "utf-8")
+                self._save_cache(cache)
             out.append(seg)
             if head is None and seg.status == "ok":
                 head = seg
@@ -373,8 +377,7 @@ class TtsAdapter(Adapter):
         for f in ctx.path("tts").iterdir():  # 前回の訳で作った、もう使わない音声を消す
             if f"tts/{f.name}" not in keep:
                 f.unlink()
-        cache = {k: v for k, v in cache.items() if k in keep}
-        cache_path.write_text(json.dumps(cache, ensure_ascii=False), "utf-8")
+        self._save_cache({k: v for k, v in cache.items() if k in keep})
 
         Qc(model=name, judge=judge.name, threshold=self.p["cer_threshold"], segments=out).save(
             ctx.path("qc.json")
@@ -392,6 +395,20 @@ class TtsAdapter(Adapter):
             "mean_cer": round(sum(s.cer or 0 for s in out) / max(len(out), 1), 4),
             "duration": round(sum(s.duration for s in out), 1),
         }
+
+    def _load_cache(self) -> dict:
+        """文ごとの記録(鍵と結果)。記録のある文は、wav がその結果と一致している。"""
+        path = self.ctx.path("tts", "_cache.json")
+        if not path.exists():
+            return {}
+        try:
+            return json.loads(path.read_text("utf-8"))
+        except ValueError:  # 書き込みを一時ファイル経由にする前に壊れたもの
+            self.ctx.log("文ごとの記録が壊れているので、すべての文を作り直します")
+            return {}
+
+    def _save_cache(self, cache: dict) -> None:
+        write_atomic(self.ctx.path("tts", "_cache.json"), json.dumps(cache, ensure_ascii=False))
 
     def _spoken(self, text: str) -> str:
         """モデルに渡す文。読み間違えやすい語と数字の書き方を変える。"""
@@ -412,7 +429,13 @@ class TtsAdapter(Adapter):
         return hashlib.sha256(raw.encode() + ref).hexdigest()
 
     def _even_out(self, jobs, out: list[TtsSegment], judge: Judge, cache: dict) -> None:
-        """極端に速い・遅い文を作り直し、残るムラの伸び縮みの倍率を決める。"""
+        """極端に速い・遅い文を作り直し、残るムラの伸び縮みの倍率を決める。
+
+        候補は別名のファイルに作る。採用するときは、記録を消して保存 → wav を置き換え →
+        新しい記録を保存、の順にする。どこで止まっても、記録のある文は wav と一致し、
+        止まった文だけが次の実行で作り直しになる。1文ごとに記録を保存し、済んだ文は繰り返さない。
+        """
+        cand, kept = self.ctx.path("tts", "_cand.wav"), self.ctx.path("tts", "_best.wav")
         speaker = [j.ref.speaker for j in jobs]
         usual = medians([(s, rate(x.text, x.duration)) for s, x in zip(speaker, out, strict=True)])
 
@@ -426,39 +449,50 @@ class TtsAdapter(Adapter):
                 continue
             if hit.get("rate_checked"):  # 前回も作り直して、これが一番良かった
                 continue
-            dst = self.ctx.path(out[i].path)
+            rel = out[i].path
             before, best = off(speaker[i], out[i]), out[i]
             for n in range(1, 3):
-                old = dst.read_bytes()
-                seg = self._make(job, out[i].path, judge, seed=self.p["seed"] + 100 * n)
+                seg = self._make(job, rel, judge, seed=self.p["seed"] + 100 * n, dst=cand)
                 better = off(speaker[i], seg) < off(speaker[i], best)
                 if better and (seg.status == "ok" or best.status == "failed"):
                     best = seg
+                    replace_durably(cand, kept)
                 else:
-                    dst.write_bytes(old)
+                    cand.unlink(missing_ok=True)
                 if off(speaker[i], best) <= self.p["rate_retry"]:
                     break
+            if best is not out[i]:
+                del cache[rel]
+                self._save_cache(cache)
+                replace_durably(kept, self.ctx.path(rel))
             out[i] = best
-            hit["segment"], hit["rate_checked"] = best.model_dump(), True
+            cache[rel] = {**hit, "segment": best.model_dump(), "rate_checked": True}
+            self._save_cache(cache)
             self.ctx.log(f"{best.path}: 速さのずれ {before:.0%} → {off(speaker[i], best):.0%}")
         for i, seg in enumerate(out):
             r = rate(seg.text, seg.duration)
             seg.tempo = tempo(r, usual.get(speaker[i]), self.p["rate_band"])
 
-    def _make(self, job: Job, rel: str, judge: Judge, seed: int | None = None) -> TtsSegment:
-        """1文を読み上げる。複製した声でどうしても失敗する文は、標準音声で読み直す。"""
+    def _make(
+        self, job: Job, rel: str, judge: Judge, seed: int | None = None, dst: Path | None = None
+    ) -> TtsSegment:
+        """1文を読み上げ、音声を dst(既定は rel)に置く。
+
+        複製した声でどうしても失敗する文は、標準音声で読み直す。
+        """
         seed = self.p["seed"] if seed is None else seed
-        seg = self._try(job, rel, judge, seed)
+        dst = dst or self.ctx.path(rel)
+        seg = self._try(job, rel, judge, seed, dst)
         std = self.standard.get(job.ref.speaker)
         if std is None:
             return seg
         if job.ref is not std and seg.status == "failed":
-            dst = self.ctx.path(rel)
-            old = dst.read_bytes()
-            other = self._try(replace(job, ref=std), rel, judge, seed)
+            alt = dst.with_name(dst.stem + ".std.wav")
+            other = self._try(replace(job, ref=std), rel, judge, seed, alt)
             if other.cer >= seg.cer:
-                dst.write_bytes(old)
+                alt.unlink()
                 return seg
+            replace_durably(alt, dst)
             self.ctx.log(f"{rel}: 標準音声で代替")
             other.attempts += seg.attempts
             seg = other
@@ -478,8 +512,8 @@ class TtsAdapter(Adapter):
                 return y, sr
         return self.synthesize(replace(job, text=text), ref_path, seed)
 
-    def _try(self, job: Job, rel: str, judge: Judge, seed: int) -> TtsSegment:
-        dst, tmp = self.ctx.path(rel), self.ctx.path("tts", "_try.wav")
+    def _try(self, job: Job, rel: str, judge: Judge, seed: int, dst: Path) -> TtsSegment:
+        tmp = self.ctx.path("tts", "_try.wav")
         text = self._spoken(job.text)
         ref_path = self.ctx.path(job.ref.path)
         if ref_path not in self.pitch:
@@ -520,7 +554,7 @@ class TtsAdapter(Adapter):
                 s += min(part, 1.0) / 2
             if s < score:
                 score = s
-                tmp.replace(dst)
+                replace_durably(tmp, dst)
                 best = TtsSegment(
                     utt_id=job.utt_id,
                     index=job.index,
