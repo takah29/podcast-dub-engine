@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import textwrap
@@ -177,6 +178,20 @@ def test_lock_excludes_other_process(dummy):
     assert cli.run(args) == cli.EXIT_BUSY
     p.communicate("")
     assert cli.run(args) == 0
+
+
+def test_waiting_for_lock_is_shown(dummy):
+    code = (
+        "from dub_core.runner import run_lock\nwith run_lock(wait=True):\n print('got', flush=True)"
+    )
+    with runner.run_lock():
+        p = subprocess.Popen(
+            [sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        )
+        assert f"pid {os.getpid()}) が終わるのを待っています" in p.stderr.readline()
+        assert p.poll() is None
+    out, err = p.communicate(timeout=30)
+    assert out.strip() == "got" and "始めます" in err
 
 
 def test_usage_error_does_not_look_like_fallback():

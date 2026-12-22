@@ -77,10 +77,17 @@ def run_lock(wait: bool = False):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+") as f:
         try:
-            fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             f.seek(0)
-            raise BusyError(f"別の dub が実行中です (pid {f.read().strip() or '?'})") from None
+            pid = f.read().strip() or "?"
+            if not wait:
+                raise BusyError(f"別の dub が実行中です (pid {pid})") from None
+            print(
+                f"dub: 別の dub (pid {pid}) が終わるのを待っています", file=sys.stderr, flush=True
+            )
+            fcntl.flock(f, fcntl.LOCK_EX)
+            print("dub: 空いたので始めます", file=sys.stderr, flush=True)
         f.seek(0)
         f.truncate()
         f.write(str(os.getpid()))
