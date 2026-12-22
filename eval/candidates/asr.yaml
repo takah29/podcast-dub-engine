@@ -1,7 +1,2 @@
 # 候補名 → asr ステージの設定(configs/default.yaml と同じ形)
-whisper-large-v3: {adapter: faster_whisper, params: {model: large-v3, use_context: false}}
-whisper-large-v3+context: {adapter: faster_whisper, params: {model: large-v3, use_context: true}}
-parakeet-tdt-0.6b-v3: {adapter: nemo_asr, params: {model: nvidia/parakeet-tdt-0.6b-v3}}
-nemotron-unified-0.6b: {adapter: nemo_asr, params: {model: nvidia/nemotron-labs-unified-asr-0.6b}}
 cohere-transcribe-2: {adapter: cohere}
-granite-speech-5-2b: {adapter: granite}

@@ -4,10 +4,6 @@
 gemma4-26b:
   adapter: llama_cpp
   params: &gemma {repo: unsloth/gemma-4-26B-A4B-it-GGUF, file: gemma-4-26B-A4B-it-UD-Q4_K_M.gguf}
-gemma4-26b+alt:
-  adapter: llama_cpp
-  params: *gemma
-  alt: parakeet-tdt-0.6b-v3
 gemma4-26b@official:
   adapter: llama_cpp
   params: *gemma
@@ -15,14 +11,6 @@ gemma4-26b@official:
 plamo-8b:
   adapter: plamo
   params: *gemma
-plamo-8b+fix:
-  adapter: plamo
-  params: {<<: *gemma, fix_source: true}
-  alt: parakeet-tdt-0.6b-v3
-plamo-8b+fix+polish:
-  adapter: plamo
-  params: {<<: *gemma, fix_source: true, polish: true}
-  alt: parakeet-tdt-0.6b-v3
 plamo-8b@official:
   adapter: plamo
   params: *gemma

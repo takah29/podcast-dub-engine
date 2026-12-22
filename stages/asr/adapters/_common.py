@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import difflib
-import re
 from abc import abstractmethod
 from collections.abc import Iterator
 from pathlib import Path
@@ -17,44 +15,6 @@ from dub_core.stagelib.official import apply_transcript, read_transcript
 
 SR = 16000
 MIN_MATCH = 0.6  # 公式文字起こしと認識結果がこれより合わなければ、別の回のものとみなして使わない
-
-
-def attach_times(text: str, times: list[tuple[str, float, float]], duration: float) -> list[Word]:
-    """句読点付きの本文 `text` の各語に、整列の結果 `times` の時刻を移す。
-
-    対応しない語は、前後の語の間に等間隔で置く。
-    """
-
-    def norm(s: str) -> str:
-        return re.sub(r"[^a-z0-9]", "", s.lower())
-
-    toks = text.split()
-    got: list[tuple[float, float] | None] = [None] * len(toks)
-    sm = difflib.SequenceMatcher(
-        a=[norm(t) for t in toks], b=[norm(t[0]) for t in times], autojunk=False
-    )
-    for m in sm.get_matching_blocks():
-        for k in range(m.size):
-            got[m.a + k] = times[m.b + k][1:]
-    out: list[Word] = []
-    i = 0
-    while i < len(toks):
-        if got[i]:
-            out.append(Word(text=toks[i], start=got[i][0], end=got[i][1]))
-            i += 1
-            continue
-        j = i
-        while j < len(toks) and not got[j]:
-            j += 1
-        lo = out[-1].end if out else 0.0
-        hi = max(got[j][0] if j < len(toks) else duration, lo)
-        step = (hi - lo) / (j - i)
-        out += [
-            Word(text=toks[k], start=lo + step * (k - i), end=lo + step * (k - i + 1))
-            for k in range(i, j)
-        ]
-        i = j
-    return out
 
 
 class ChunkedAsr(Adapter):
