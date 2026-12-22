@@ -2,8 +2,6 @@
 qwen3-tts-1.7b: {adapter: qwen3_tts}
 qwen3-tts-1.7b-xvec: {adapter: qwen3_tts, params: {x_vector_only: true}}
 voxcpm2: {adapter: voxcpm2}
-indextts-2.5: {adapter: indextts}
-x-voice: {adapter: x_voice}
 # 同梱の合成の声で読む組
 voxcpm2-preset: {adapter: voxcpm2, params: {default_voice: preset}}
 irodori-v5: {adapter: irodori, params: {default_voice: preset, tag: ""}}
