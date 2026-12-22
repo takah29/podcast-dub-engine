@@ -1,5 +1,7 @@
 """話者ごとの声の指定(TTS の共通部分)。"""
 
+import json
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -89,6 +91,16 @@ def test_bundled_voices_are_complete():
     for name, v in voices.items():
         assert 5 <= sf.info(VOICES_DIR / f"{name}.flac").duration <= 20
         assert v["pitch"] > 0
+
+
+def test_bundled_voices_are_equally_loud():
+    """手本の音量は合成音声に引き継がれるので、声を足すときも -23 LUFS にそろえる。"""
+    for name in load_presets()[1]:
+        cmd = ["ffmpeg", "-hide_banner", "-nostats", "-i", str(VOICES_DIR / f"{name}.flac")]
+        cmd += ["-af", "loudnorm=print_format=json", "-f", "null", "-"]
+        err = subprocess.run(cmd, capture_output=True, text=True, check=True).stderr
+        got = json.loads(err[err.rindex("{") : err.rindex("}") + 1])
+        assert float(got["input_i"]) == pytest.approx(-23, abs=0.5), name
 
 
 def test_presets_go_to_main_speakers_first():
