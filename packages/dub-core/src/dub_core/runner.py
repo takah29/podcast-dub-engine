@@ -60,6 +60,8 @@ STAGES: tuple[StageDef, ...] = (
         uses_meta=True,
     ),
 )
+# `dub translate-text` 用。translate の環境を借りる。1話の変換には含めない
+TEXT = StageDef("translate", (), ("texts.json",), uses_source=True)
 STAGE_NAMES = tuple(s.name for s in STAGES)
 
 
@@ -288,6 +290,15 @@ class Runner:
                 print(tail, file=sys.stderr)
                 raise StageError(f"{sd.name} が失敗しました (exit {code})。ログ: {log_path}")
             return StageResult.load(result_path), peak
+
+    def translate_text(self) -> Path:
+        """source(Texts の JSON)の文章を訳し、結果のファイルを返す。manifest には記録しない。"""
+        sc = self.config.stages["translate"]
+        params = sc.params if sc.adapter == "plamo" else {}
+        self._spawn(TEXT, StageConfig(adapter="text", params=params))
+        if not self._outputs_exist(TEXT):
+            raise StageError("訳した文章がありません")
+        return self.workdir / TEXT.outputs[0]
 
     def run_all(self, force: set[str] = frozenset()) -> bool:
         """全ステージを順に実行する。標準音声での代替があれば True を返す。"""

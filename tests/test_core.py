@@ -277,3 +277,33 @@ def test_replace_durably_moves_the_file(tmp_path):
     dst.write_bytes(b"old")
     replace_durably(src, dst)
     assert dst.read_bytes() == b"new" and not src.exists()
+
+
+TEXT_ADAPTER = """
+from dub_core.schemas import Texts
+from dub_core.stage_api import Adapter
+
+class AdapterImpl(Adapter):
+    def run(self, ctx):
+        doc = Texts.load(ctx.source)
+        for i in doc.items:
+            i.texts = [f"{i.context}:{t}" for t in i.texts]
+        ctx.log("1/1 件")
+        doc.save(ctx.path("texts.json"))
+"""
+
+
+def test_translate_text(dummy, capsys):
+    tmp, _, root = dummy
+    (root / "stages/translate/adapters/text.py").write_text(TEXT_ADAPTER)
+    src, dst = tmp / "in.json", tmp / "out.json"
+    assert "text" not in envs.adapter_stages()  # 変換の adapter としては選べない
+    src.write_text('{"items": [{"id": "e1", "context": "番組", "texts": ["Title", "a\\nb"]}]}')
+    assert cli.run(["translate-text", str(src), str(dst)]) == cli.EXIT_OK
+    assert "[translate] 1/1 件" in capsys.readouterr().out
+    assert json.loads(dst.read_text())["items"][0]["texts"] == ["番組:Title", "番組:a\nb"]
+
+    with runner.run_lock():
+        assert cli.run(["translate-text", str(src), str(dst)]) == cli.EXIT_BUSY
+    src.write_text('{"items": [{"texts": "x"}]}')
+    assert cli.run(["translate-text", str(src), str(dst)]) == cli.EXIT_FAILED

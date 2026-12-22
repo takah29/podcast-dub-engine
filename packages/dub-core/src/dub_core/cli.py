@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import signal
 import sys
+import tempfile
 from pathlib import Path
 
 from . import __version__
@@ -57,6 +58,12 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--audio", type=Path, help="入力音声(manifest があれば省略可)")
     common(t)
     t.add_argument("--force", action="store_true")
+
+    x = sub.add_parser("translate-text", help="番組名や紹介文などの短い文章を PLaMo で訳す")
+    x.add_argument("input", type=Path, help="訳す文章の JSON(schemas.Texts)")
+    x.add_argument("output", type=Path, help="訳文の書き出し先(同じ形)")
+    x.add_argument("--config", type=Path, help="既定の設定に重ねる YAML")
+    x.add_argument("--wait", action="store_true", help="別の dub が終わるまで待つ")
     return ap
 
 
@@ -70,8 +77,9 @@ def run(argv: list[str] | None = None) -> int:
     # 重い処理の import は、--help / --version では行わない
     from .config import load_config, load_selected, save_selected
     from .envs import EnvError, adapter_stages, setup_all
+    from .fsutil import write_atomic
     from .runner import STAGE_NAMES, BusyError, Runner, StageError, run_lock
-    from .schemas import Meta
+    from .schemas import Meta, Texts
 
     def on_term(*_):
         raise KeyboardInterrupt  # ステージのプロセスを止めてから終わるため
@@ -94,6 +102,14 @@ def run(argv: list[str] | None = None) -> int:
                     save_selected(selected)
             return EXIT_OK
         config = load_config(a.config)
+
+        if a.cmd == "translate-text":
+            Texts.load(a.input)  # 形の誤りは、モデルを読み込む前に知らせる
+            with run_lock(wait=a.wait), tempfile.TemporaryDirectory(prefix="dub-text-") as tmp:
+                work = Path(tmp)
+                done = Runner(config, work, work / "show", a.input, Meta()).translate_text()
+                write_atomic(a.output, done.read_bytes())
+            return EXIT_OK
 
         names = [a.name] if a.cmd == "stage" else a.force
         for n in names:

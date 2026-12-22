@@ -234,6 +234,23 @@ class Manifest(Doc):
     stages: dict[str, StageRecord] = Field(default_factory=dict)
 
 
+# ---- 番組名や紹介文の翻訳(`dub translate-text`) ----------------------------------------------
+
+
+class TextItem(Doc):
+    """1つの話題の文章。texts は順に訳し、前の訳を後の訳の文脈に使う(例: 題名、紹介文)。"""
+
+    id: str
+    context: str = ""  # 訳の手がかり(番組名など)。訳文には出ない
+    texts: list[str]
+
+
+class Texts(Doc):
+    """入力は英語、出力は同じ形の日本語。"""
+
+    items: list[TextItem]
+
+
 # ---- core とステージのプロセス間 --------------------------------------------------------------
 
 

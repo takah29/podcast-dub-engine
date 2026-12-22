@@ -47,6 +47,7 @@ uv run dub run episode.mp3 --workdir work/ep1 --show-dir shows/my-show --meta me
 | `dub setup [--config <yaml>] [--no-models]` | 設定で使うステージの環境を作り、モデルを取得する。揃っていれば確認だけ。`--no-models` ならモデルは初回の実行時に取得する |
 | `dub run <audio> --workdir <dir> [オプション]` | 1話を変換する |
 | `dub stage <name> --workdir <dir> [--audio <audio>] [--force]` | 1ステージだけを実行する(開発用)。`dub run` のオプションも使える |
+| `dub translate-text <in.json> <out.json> [--config <yaml>] [--wait]` | 番組名や紹介文などの短い文章を PLaMo で訳す(下記) |
 | `dub --version` | 版を表示する |
 
 `dub run` のオプション:
@@ -85,6 +86,14 @@ uv run dub run episode.mp3 --workdir work/ep1 --show-dir shows/my-show --meta me
 ```
 
 公式文字起こしは VTT、SRT、JSON(Podcasting 2.0 の形)、TXT を読めます。音声認識で得た時刻に公式の本文を当てはめるので、人名や数字の誤りが減ります。公式の本文にない広告などは、音声認識の結果を使います。
+
+### `dub translate-text` の JSON
+
+入力と出力は同じ形です(`dub_core.schemas.Texts`)。`texts` は順に訳し、前の訳を後の訳の文脈に使います。改行と、URL だけの行はそのまま残ります。`dub run` と同じロックを使うので、変換中は終了コード 3 になります。
+
+```json
+{"items": [{"id": "ep1", "context": "番組名", "texts": ["回のタイトル", "紹介文"]}]}
+```
 
 ### 声の設定
 
