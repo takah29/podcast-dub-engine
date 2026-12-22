@@ -32,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument(
         "adapter",
         nargs="*",
-        help="既定では使わない adapter を足す。書くと、その adapter だけを揃える",
+        help="使う adapter を選ぶ。以後の dub run でも、選び直すまでこれを使う",
     )
     s.add_argument(
         "--no-models", action="store_true", help="モデルは取得しない(初回の実行時に取得)"
@@ -68,8 +68,8 @@ def run(argv: list[str] | None = None) -> int:
     ap = build_parser()
     a = ap.parse_args(argv)
     # 重い処理の import は、--help / --version では行わない
-    from .config import load_config
-    from .envs import EnvError, only_adapter, setup_all
+    from .config import load_config, load_selected, save_selected
+    from .envs import EnvError, adapter_stages, setup_all
     from .runner import STAGE_NAMES, BusyError, Runner, StageError, run_lock
     from .schemas import Meta
 
@@ -80,16 +80,20 @@ def run(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)  # パイプ越しでも進捗をすぐ出す
     try:
-        config = load_config(a.config)
         if a.cmd == "setup":
-            try:
-                configs = [only_adapter(config, n) for n in a.adapter] or [config]
-            except ValueError as e:
-                ap.error(str(e))
+            known = adapter_stages()
+            if bad := [n for n in a.adapter if n not in known]:
+                ap.error(f"未知の adapter: {', '.join(bad)}({', '.join(sorted(known))})")
+            chosen = {known[n]: n for n in a.adapter}
+            if len(chosen) < len(set(a.adapter)):
+                ap.error("同じステージの adapter は、1つだけ選んでください")
             with run_lock(wait=True):
-                for c in configs:
-                    setup_all(c, models=not a.no_models)
+                selected = load_selected() | chosen
+                setup_all(load_config(a.config, selected), models=not a.no_models)
+                if chosen:  # 揃ってから切り替える。失敗したら、前の選択のまま
+                    save_selected(selected)
             return EXIT_OK
+        config = load_config(a.config)
 
         names = [a.name] if a.cmd == "stage" else a.force
         for n in names:
@@ -101,6 +105,9 @@ def run(argv: list[str] | None = None) -> int:
             meta.transcript_path = str((a.meta.resolve().parent / meta.transcript_path).resolve())
         if a.keep_jingles:
             config.stages["assemble"].params["keep_jingles"] = True
+        for stage, name in load_selected().items():
+            if config.stages[stage].adapter == name:
+                print(f"{stage}: {name} を使います(dub setup で選択)")
         with run_lock(wait=a.wait):
             runner = Runner(
                 config=config,

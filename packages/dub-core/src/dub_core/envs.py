@@ -15,7 +15,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import Config, StageConfig
+from .config import Config
 from .paths import bundle_root, env_root
 
 STAMP = ".dub-ready"
@@ -137,17 +137,6 @@ def adapter_stages() -> dict[str, str]:
         if f.suffix == ".py" or (f / "__init__.py").is_file():
             out[f.stem] = f.parents[1].name
     return out
-
-
-def only_adapter(config: Config, name: str) -> Config:
-    """その adapter だけの設定。設定で選んでいる adapter なら、そのパラメータを使う。"""
-    known = adapter_stages()
-    if name not in known:
-        raise ValueError(f"未知の adapter: {name}({', '.join(sorted(known))})")
-    now = config.stages.get(known[name])
-    if not now or now.adapter != name:
-        now = StageConfig(adapter=name)
-    return Config(stages={known[name]: now})
 
 
 def setup_all(config: Config, log=print, models: bool = True) -> None:

@@ -10,7 +10,8 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from .paths import bundle_root
+from .fsutil import write_atomic
+from .paths import bundle_root, selected_path
 
 
 class StageConfig(BaseModel):
@@ -48,9 +49,28 @@ def _merge(base: dict, over: dict) -> dict:
     return out
 
 
-def load_config(path: str | Path | None = None) -> Config:
-    """既定の設定に、`path` の設定を重ねて返す。"""
-    base = yaml.safe_load((bundle_root() / "configs" / "default.yaml").read_text("utf-8"))
+def _default() -> dict:
+    return yaml.safe_load((bundle_root() / "configs" / "default.yaml").read_text("utf-8"))
+
+
+def load_selected() -> dict[str, str]:
+    """`dub setup <adapter>` で選んだもの(ステージ名 → adapter 名)。"""
+    p = selected_path()
+    return (yaml.safe_load(p.read_text("utf-8")) if p.exists() else None) or {}
+
+
+def save_selected(selected: dict[str, str]) -> None:
+    """既定と違うものだけを残す。"""
+    base = _default()["stages"]
+    selected = {k: v for k, v in selected.items() if v != base[k]["adapter"]}
+    write_atomic(selected_path(), yaml.safe_dump(selected))
+
+
+def load_config(path: str | Path | None = None, selected: dict[str, str] | None = None) -> Config:
+    """既定の設定に、選んだ adapter(既定は保存してあるもの)と `path` の設定を、順に重ねて返す。"""
+    base = _default()
+    selected = load_selected() if selected is None else selected
+    base = {"stages": _merge(base["stages"], {k: {"adapter": v} for k, v in selected.items()})}
     if path:
         over = yaml.safe_load(Path(path).read_text("utf-8")) or {}
         unknown = set(over) - {"stages"}

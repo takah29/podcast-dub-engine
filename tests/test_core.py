@@ -100,20 +100,36 @@ def test_setup_fetches_models_unless_told_not_to(dummy, capfd):
     assert cli.run(["setup"]) == 1
 
 
-def test_setup_adds_only_the_named_adapter(dummy, capfd):
-    tmp, _, root = dummy
+def test_setup_selects_the_adapter_for_later_runs(dummy, capfd):
+    tmp, audio, root = dummy
     f = root / "stages/tts/adapters/dummy.py"
     text = f.read_text() + "\n    def fetch(self, log):\n        log('extra ' + self.p['text'])\n"
-    (f.parent / "extra.py").write_text(text)
+    extra = f.parent / "extra.py"
+    extra.write_text(text.replace("log('extra '", "raise OSError('net'"))
+    assert cli.run(["setup", "extra"]) == 1
+    assert config.load_config().stages["tts"].adapter == "dummy"  # 揃わなければ切り替えない
+
+    extra.write_text(text)
     assert cli.run(["setup", "extra"]) == 0
     out = capfd.readouterr().out
-    assert "extra x" in out and "asr" not in out
-    # その adapter を選んでいる設定を渡せば、設定のパラメータで揃える
-    c = conf(tmp, tts={"adapter": "extra", "params": {"text": "y"}})
-    assert cli.run(["setup", "extra", "--config", c]) == 0 and "extra y" in capfd.readouterr().out
-    with pytest.raises(SystemExit) as e:
-        cli.run(["setup", "nope"])
-    assert e.value.code == cli.EXIT_USAGE and "extra" in capfd.readouterr().err
+    assert "extra x" in out and "asr" in out  # ほかのステージも揃い、すぐ変換できる
+    work = tmp / "w"
+    assert cli.run(["run", str(audio), "--workdir", str(work)]) == 0
+    assert json.loads((work / "manifest.json").read_text())["stages"]["tts"]["adapter"] == "extra"
+    assert "extra を使います" in capfd.readouterr().out
+    assert cli.run(["setup"]) == 0  # 選び直さなければ、そのまま
+    assert config.load_config().stages["tts"].adapter == "extra"
+    # --config の指定が優先
+    c = conf(tmp, tts={"adapter": "dummy"})
+    assert config.load_config(c).stages["tts"].adapter == "dummy"
+    config.save_selected({"tts": "dummy"})
+    assert config.load_selected() == {}
+
+    (root / "stages/tts/adapters/other.py").write_text(text)
+    for bad in (["nope"], ["extra", "other"]):
+        with pytest.raises(SystemExit) as e:
+            cli.run(["setup", *bad])
+        assert e.value.code == cli.EXIT_USAGE
 
 
 def test_failure_then_resume(dummy, capsys):
