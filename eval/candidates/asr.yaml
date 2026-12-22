@@ -3,7 +3,5 @@ whisper-large-v3: {adapter: faster_whisper, params: {model: large-v3, use_contex
 whisper-large-v3+context: {adapter: faster_whisper, params: {model: large-v3, use_context: true}}
 parakeet-tdt-0.6b-v3: {adapter: nemo_asr, params: {model: nvidia/parakeet-tdt-0.6b-v3}}
 nemotron-unified-0.6b: {adapter: nemo_asr, params: {model: nvidia/nemotron-labs-unified-asr-0.6b}}
-qwen3-asr-1.7b: {adapter: qwen3_asr, params: {use_context: false}}
-qwen3-asr-1.7b+context: {adapter: qwen3_asr, params: {use_context: true}}
 cohere-transcribe-2: {adapter: cohere}
 granite-speech-5-2b: {adapter: granite}
