@@ -72,7 +72,7 @@ class AdapterImpl(Adapter):
                 continue
             best = max(found, key=lambda w: w[0])  # 同点なら先に見つけた区間
             calm = self._calm(found, audio, sr) if self.p["prefer"] == "calm" else None
-            _, a, b, text, _ = calm or best
+            _, a, b, text, *_ = calm or best
             rel = f"refs/{spk}.wav"
             clip = audio[int(a * sr) : int(b * sr)]
             snr = snr_db(clip, sr)

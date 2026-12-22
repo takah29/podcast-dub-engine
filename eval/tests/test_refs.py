@@ -2,8 +2,11 @@
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
+import soundfile as sf
+from dub_core.schemas import Diar, DiarSegment, Refs, Turn, Turns, Word
 
 _path = Path(__file__).resolve().parents[2] / "stages" / "refs" / "adapters" / "select.py"
 _spec = importlib.util.spec_from_file_location("refs_select", _path)
@@ -43,3 +46,21 @@ def test_calmness_sees_a_wider_pitch_range():
     calm, lively = select.calmness(flat, sr, 9), select.calmness(swing.astype(np.float32), sr, 9)
     assert calm[0] < 1 < lively[0]
     assert abs(calm[2] - 120) < 5
+
+
+def test_speaker_without_calm_candidates_uses_the_cleanest(tmp_path):
+    # 発話が1つだけの話者は、落ち着いた区間を比べて選べない。最もきれいな区間を使う
+    sr = 16000
+    sf.write(tmp_path / "audio_orig.wav", _tone(150, sr, 6.0) * 0.5, sr)
+    words = [Word(text=f"w{i}", start=0.5 + i, end=1.4 + i) for i in range(4)]
+    words[-1].text = "end."
+    span = {"start": 0.5, "end": 4.4, "speaker": "S1"}
+    turn = Turn(id="u0000", text="w0 w1 w2 end.", words=words, **span)
+    Turns(turns=[turn]).save(tmp_path / "turns.json")
+    Diar(model="x", segments=[DiarSegment(**span)]).save(tmp_path / "diar.json")
+    ctx = SimpleNamespace(
+        path=lambda *p: tmp_path.joinpath(*p), log=lambda m: None, result=SimpleNamespace()
+    )
+    select.AdapterImpl({}).run(ctx)
+    (ref,) = Refs.load(tmp_path / "refs.json").refs
+    assert ref.text == "w0 w1 w2 end." and (tmp_path / ref.path).exists()
