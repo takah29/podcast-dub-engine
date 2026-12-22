@@ -100,6 +100,22 @@ def test_setup_fetches_models_unless_told_not_to(dummy, capfd):
     assert cli.run(["setup"]) == 1
 
 
+def test_setup_adds_only_the_named_adapter(dummy, capfd):
+    tmp, _, root = dummy
+    f = root / "stages/tts/adapters/dummy.py"
+    text = f.read_text() + "\n    def fetch(self, log):\n        log('extra ' + self.p['text'])\n"
+    (f.parent / "extra.py").write_text(text)
+    assert cli.run(["setup", "extra"]) == 0
+    out = capfd.readouterr().out
+    assert "extra x" in out and "asr" not in out
+    # その adapter を選んでいる設定を渡せば、設定のパラメータで揃える
+    c = conf(tmp, tts={"adapter": "extra", "params": {"text": "y"}})
+    assert cli.run(["setup", "extra", "--config", c]) == 0 and "extra y" in capfd.readouterr().out
+    with pytest.raises(SystemExit) as e:
+        cli.run(["setup", "nope"])
+    assert e.value.code == cli.EXIT_USAGE and "extra" in capfd.readouterr().err
+
+
 def test_failure_then_resume(dummy, capsys):
     tmp, audio, _ = dummy
     work = tmp / "w"

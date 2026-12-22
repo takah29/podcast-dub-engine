@@ -30,6 +30,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("setup", help="実行に必要な環境とモデルを揃える(揃っていれば確認だけ)")
     s.add_argument(
+        "adapter",
+        nargs="*",
+        help="既定では使わない adapter を足す。書くと、その adapter だけを揃える",
+    )
+    s.add_argument(
         "--no-models", action="store_true", help="モデルは取得しない(初回の実行時に取得)"
     )
     s.add_argument("--config", type=Path, help="使う adapter を変える設定 (YAML)")
@@ -64,7 +69,7 @@ def run(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     # 重い処理の import は、--help / --version では行わない
     from .config import load_config
-    from .envs import EnvError, setup_all
+    from .envs import EnvError, only_adapter, setup_all
     from .runner import STAGE_NAMES, BusyError, Runner, StageError, run_lock
     from .schemas import Meta
 
@@ -77,8 +82,13 @@ def run(argv: list[str] | None = None) -> int:
     try:
         config = load_config(a.config)
         if a.cmd == "setup":
+            try:
+                configs = [only_adapter(config, n) for n in a.adapter] or [config]
+            except ValueError as e:
+                ap.error(str(e))
             with run_lock(wait=True):
-                setup_all(config, models=not a.no_models)
+                for c in configs:
+                    setup_all(c, models=not a.no_models)
             return EXIT_OK
 
         names = [a.name] if a.cmd == "stage" else a.force

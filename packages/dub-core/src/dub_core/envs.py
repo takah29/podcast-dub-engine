@@ -15,7 +15,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import Config
+from .config import Config, StageConfig
 from .paths import bundle_root, env_root
 
 STAMP = ".dub-ready"
@@ -128,6 +128,26 @@ def fetch_models(stage: str, adapter: str, params: dict, log=print) -> None:
     r = subprocess.run([*cmd, "--params", json.dumps(params)], env=clean_environ())
     if r.returncode != 0:
         raise EnvError(f"{stage} ({adapter}): モデルを取得できませんでした(上のメッセージを参照)")
+
+
+def adapter_stages() -> dict[str, str]:
+    """選べる adapter の名前 → ステージの名前。"""
+    out = {}
+    for f in sorted((bundle_root() / "stages").glob("*/adapters/[!_.]*")):
+        if f.suffix == ".py" or (f / "__init__.py").is_file():
+            out[f.stem] = f.parents[1].name
+    return out
+
+
+def only_adapter(config: Config, name: str) -> Config:
+    """その adapter だけの設定。設定で選んでいる adapter なら、そのパラメータを使う。"""
+    known = adapter_stages()
+    if name not in known:
+        raise ValueError(f"未知の adapter: {name}({', '.join(sorted(known))})")
+    now = config.stages.get(known[name])
+    if not now or now.adapter != name:
+        now = StageConfig(adapter=name)
+    return Config(stages={known[name]: now})
 
 
 def setup_all(config: Config, log=print, models: bool = True) -> None:

@@ -175,6 +175,8 @@ stages:
 | `tts` | [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) | Apache 2.0 |
 | `tts`(聞き取り直し) | [Whisper large-v3](https://huggingface.co/Systran/faster-whisper-large-v3) | MIT |
 
+各モデルの使用条件に従ってください。
+
 使うモデルは `--config` の YAML で、ステージごとに adapter とパラメータを指定して切り替えます。adapter は [stages/](stages/) にあります。
 
 ## 開発
