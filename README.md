@@ -9,7 +9,7 @@
 
 - Linux、NVIDIA GPU(CUDA 12.8 以降に対応したドライバ、VRAM 16GB を想定)
 - メインメモリ 64GB を想定(翻訳中に約 27GB 使う)
-- [uv](https://docs.astral.sh/uv/) と ffmpeg
+- [uv](https://docs.astral.sh/uv/)、git、ffmpeg、C コンパイラ(Ubuntu なら `sudo apt install git ffmpeg build-essential`)。C コンパイラは、変換中に PyTorch が使います
 - ディスクの空き 50GB ほど(モデルの重みが約 33GB、ステージの環境が約 14GB)
 
 既定のモデルは、どれも登録やトークンなしで Hugging Face から取得できます。
