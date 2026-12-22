@@ -44,7 +44,7 @@ uv run dub run episode.mp3 --workdir work/ep1 --show-dir shows/my-show --meta me
 
 | コマンド | 内容 |
 |---|---|
-| `dub setup [--config <yaml>] [--no-models]` | 設定で使うステージの環境を作り、モデルを取得する。揃っていれば確認だけ。`--no-models` ならモデルは初回の実行時に取得する |
+| `dub setup [<adapter>] [--config <yaml>] [--no-models]` | 設定で使うステージの環境を作り、モデルを取得する。揃っていれば確認だけ。`<adapter>` を書くと、それを使う構成で揃え、以後の `dub run` でも選び直すまで使う。`--no-models` ならモデルは初回の実行時に取得する |
 | `dub run <audio> --workdir <dir> [オプション]` | 1話を変換する |
 | `dub stage <name> --workdir <dir> [--audio <audio>] [--force]` | 1ステージだけを実行する(開発用)。`dub run` のオプションも使える |
 | `dub translate-text <in.json> <out.json> [--config <yaml>] [--wait]` | 番組名や紹介文などの短い文章を PLaMo で訳す(下記) |
@@ -186,7 +186,7 @@ stages:
 
 各モデルの使用条件に従ってください。
 
-使うモデルは `--config` の YAML で、ステージごとに adapter とパラメータを指定して切り替えます。adapter は [stages/](stages/) にあります。
+使うモデルは、`dub setup <adapter>` で選ぶか、`--config` の YAML でステージごとに adapter とパラメータを指定して切り替えます。両方あるときは `--config` が優先です。adapter は [stages/](stages/) にあります。
 
 ## 開発
 
