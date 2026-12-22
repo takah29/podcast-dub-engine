@@ -2,7 +2,7 @@ from itertools import pairwise
 
 import pytest
 from dub_core.schemas import DiarSegment, Span, Turn, Word
-from dub_core.stagelib.asrfix import fix_names, name_fixes, plausible_fix, spell_out_terms
+from dub_core.stagelib.asrfix import fix_names, name_fixes, spell_out_terms
 from dub_core.stagelib.cer import cer, cer_with_wildcards, edit_distance, normalize_reading
 from dub_core.stagelib.chunking import speech_chunks
 from dub_core.stagelib.idioms import idiom_notes
@@ -28,7 +28,6 @@ from dub_core.stagelib.turns import (
     assign_speakers,
     build_turns,
     join_split_ends,
-    other_hearing,
     settle_fragments,
 )
 
@@ -210,20 +209,6 @@ def test_kanji_numbers():
         assert kanji_numbers(src) == want
 
 
-def test_other_hearing():
-    alt = words([("A", "Right."), ("B", "He moved to Sun Valley in May."), ("A", "Nice one.")])
-    b = [w for w in alt if w.speaker == "B"]
-    at = (b[0].start, b[-1].end)
-    # 大文字・句読点だけの違いは、食い違いに数えない
-    assert other_hearing("he moved to Sun Valley in May", *at, alt) is None
-    # 時刻が少しずれても、隣の発話の語を巻き込まない
-    off = (at[0] - 0.2, at[1] + 0.1)
-    assert other_hearing("He moved to some valley in May.", *off, alt) == (
-        "He moved to Sun Valley in May."
-    )
-    assert other_hearing("Hello.", 100.0, 101.0, alt) is None
-
-
 def test_unheard_reaction_goes_to_the_next_speaker():
     ws = words([(None, "It is gone. Huh. So it is.")])
     diar = [
@@ -264,27 +249,6 @@ def test_full_width_marks():
     ]
     assert finish(f"そうですか{q}") == f"そうですか{q}"
     assert spoken_form("約20\uff05\uff08補足\uff09です") == "約20パーセントです"
-
-
-def test_plausible_fix():
-    assert plausible_fix("Going, Dorelen, to the movies?", "Going, Dorelon, to the movies?") == (
-        "Going, Dorelon, to the movies?"
-    )
-    assert plausible_fix("our N P R colleagues", "our NPR colleagues") == "our NPR colleagues"
-    # 言い換え、数字や題名の「訂正」、語の付け足しは認めない
-    for old, new in [
-        ("I saw Dune Part 3 today.", "I saw Dune Part Two today."),
-        ("You are going to be a part of it.", "You are talking about it."),
-        ("It is brutal.", "Ouch. It is brutal."),
-        ("about 9 percent", "about 90 percent"),
-    ]:
-        assert plausible_fix(old, new) == old
-    # 別の ASR が同じ語を聞いていれば認める
-    assert plausible_fix("That is brutal.", "Ouch. That is brutal.", "ouch that is brutal") == (
-        "Ouch. That is brutal."
-    )
-    # 1文に良い修正と悪い修正が混ざっていれば、良い方だけを採る
-    assert plausible_fix("Dorelen likes Part 3.", "Dorelon likes Part Two.") == "Dorelon likes Part 3."
 
 
 def test_first_person_is_neutral():

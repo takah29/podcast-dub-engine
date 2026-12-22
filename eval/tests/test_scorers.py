@@ -1,6 +1,5 @@
 """モデルを使う指標: 答えの大小関係が分かっている入力で確かめる(pytest -m slow)。"""
 
-import os
 import subprocess
 
 import pytest
@@ -43,9 +42,3 @@ def test_utmos_prefers_clean(voices):
 def test_metricx_prefers_correct_translation():
     good, bad = scorer.metricx_qe([(SRC, GOOD), (SRC, BAD)])
     assert good < bad
-
-
-@pytest.mark.skipif(not os.environ.get("HF_TOKEN"), reason="CometKiwi は gated。HF_TOKEN が必要")
-def test_cometkiwi_prefers_correct_translation():
-    good, bad = scorer.comet_kiwi([(SRC, GOOD), (SRC, BAD)])
-    assert good > bad

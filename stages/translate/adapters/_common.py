@@ -11,9 +11,9 @@ from pathlib import Path
 
 import yaml
 from dub_core.fsutil import write_atomic
-from dub_core.schemas import Asr, SpeakerStyle, Translation, TranslationItem, Turn, Turns
+from dub_core.schemas import SpeakerStyle, Translation, TranslationItem, Turn, Turns
 from dub_core.stage_api import Adapter, StageContext
-from dub_core.stagelib.asrfix import fix_names, name_fixes, plausible_fix, spell_out_terms
+from dub_core.stagelib.asrfix import fix_names, name_fixes, spell_out_terms
 from dub_core.stagelib.cer import normalize_reading
 from dub_core.stagelib.idioms import idiom_notes
 from dub_core.stagelib.jatext import (
@@ -28,7 +28,7 @@ from dub_core.stagelib.jatext import (
     spoken_form,
     unify_names,
 )
-from dub_core.stagelib.turns import answers_in_ads, join_split_ends, other_hearing, settle_fragments
+from dub_core.stagelib.turns import answers_in_ads, join_split_ends, settle_fragments
 
 from . import _prompts as P
 
@@ -38,13 +38,10 @@ COMMON_DEFAULTS = {
     "context_turns": 8,  # 文脈として渡す、訳済みの発話の数
     "lookahead_turns": 2,
     "retries": 2,
-    # 別の ASR の asr.json。食い違う発話では両方を見せて、LLM に正しい方を判断させる
-    "alt_asr": None,
     "short_words": 7,  # 見直しで、この語数以下の発話は、前後の会話と合っているかを1つずつ確かめる
     "ad_votes": 3,  # 広告を探す回数。半分を超えて挙がった文だけを省く(本編を省く間違いを防ぐ)
     "review_passes": 2,  # 見直しで問題を探す回数。1回では見逃しがあるので、乱数を変えて繰り返す
     "review": True,  # 訳し終えてから原文と突き合わせ、意味のずれた訳だけを直す
-    "fix_source": False,  # 訳す前に、英語の認識誤りを LLM に直させる
     # 訳文の漢字の語の、辞書の読みを LLM に確かめさせる。誤っていた語は、読み上げでかなにする
     "readings": True,
 }
@@ -89,8 +86,7 @@ class TranslateAdapter(Adapter):
 
     def run(self, ctx: StageContext) -> None:
         self.ctx = ctx
-        self.repairs = self.fixed = self.reviewed = 0
-        self.alt: dict[str, str] = {}
+        self.repairs = self.reviewed = 0
         turns = Turns.load(ctx.path("turns.json")).turns
         todo = [t for t in turns if t.kind == "speech"]
         model = self.start(ctx)
@@ -105,9 +101,6 @@ class TranslateAdapter(Adapter):
             speakers, terms = self._brief(todo)
             self.people = [s.name for s in speakers]
             self.names = [*self.people, *terms.values()]
-            self.alt = self._load_alt(todo)
-            if self.p["fix_source"]:
-                self._fix_source(todo, self._brief_text(speakers, terms))
             done = self.translate_all(todo, speakers, terms)
             if self.p["review"]:
                 self._review(todo, done, self._brief_text(speakers, terms))
@@ -140,7 +133,6 @@ class TranslateAdapter(Adapter):
             },
             "ads": ads,
             "repairs": self.repairs,
-            "source_fixes": self.fixed,
             "review_fixes": self.reviewed,
             "readings": len(readings),
         }
@@ -256,57 +248,10 @@ class TranslateAdapter(Adapter):
         lines += ["", "# 用語(この表記で読み上げる)", *(f"- {k} → {v}" for k, v in terms.items())]
         return "\n".join(lines)
 
-    # ---- 認識誤りの修正 ----
-
-    def _load_alt(self, turns: list[Turn]) -> dict[str, str]:
-        """別の ASR の認識結果を、時刻で発話に対応付ける。食い違うものだけを返す。"""
-        if not self.p["alt_asr"]:
-            return {}
-        words = [w for s in Asr.load(Path(self.p["alt_asr"])).segments for w in s.words]
-        got = {t.id: other_hearing(t.text, t.start, t.end, words) for t in turns}
-        out = {k: v for k, v in got.items() if v}
-        self.ctx.log(f"2つの認識結果が食い違う発話: {len(out)}/{len(turns)}")
-        return out
-
-    def _alt_note(self, t: Turn) -> str:
-        return f"\n  別の認識結果: {self.alt[t.id]}" if t.id in self.alt else ""
-
     @staticmethod
     def _idiom_note(t: Turn) -> str:
         notes = idiom_notes(t.text)
         return f"\n  言い回しの注: {'。'.join(notes)}" if notes else ""
-
-    def _fix_source(self, turns: list[Turn], brief: str) -> None:
-        """英語の認識誤りだけを直し、turns の text を置き換える。"""
-        fixed = 0
-        for window in self._windows(turns):
-            a = turns.index(window[0])
-            before = turns[max(0, a - self.p["context_turns"]) : a]
-            after = turns[a + len(window) :][: self.p["lookahead_turns"]]
-            src = {t.id: t for t in window}
-
-            user = P.FIX_USER.format(
-                brief=brief,
-                context="\n".join(f"{t.speaker}: {t.text}" for t in before) or "(ここが冒頭)",
-                lookahead="\n".join(f"{t.speaker}: {t.text}" for t in after) or "(ここで終わり)",
-                targets="\n".join(
-                    f"[{t.id}] {t.speaker}: {t.text}{self._alt_note(t)}" for t in window
-                ),
-            )
-            for i in self._json(P.FIX_SYSTEM, user, P.fix_schema(list(src)), lambda d: None)[
-                "fixes"
-            ]:
-                old, new = src[i["id"]].text, i["text"].strip()
-                got = plausible_fix(old, new, self.alt.get(i["id"], ""))
-                if got == old:
-                    if new and new != old:
-                        self.ctx.log(f"認識誤りとは思えない修正を見送り: {i['id']} {i['what']}")
-                    continue
-                self.ctx.log(f"認識誤りを修正: {i['id']} {old!r} → {got!r}")
-                src[i["id"]].text = got
-                self.alt.pop(i["id"], None)  # 直した後は見せない
-                fixed += 1
-        self.fixed = fixed
 
     # ---- 翻訳 ----
 
@@ -340,7 +285,6 @@ class TranslateAdapter(Adapter):
             lookahead="\n".join(f"{t.speaker}: {t.text}" for t in after) or "(ここで終わり)",
             targets="\n".join(
                 f"[{t.id}] {t.speaker}: {t.text}"
-                + self._alt_note(t)
                 + self._idiom_note(t)
                 + (f"\n  下訳: {drafts[t.id]}" if t.id in drafts else "")
                 for t in window

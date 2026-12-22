@@ -42,11 +42,6 @@ def metricx_qe(pairs: list[tuple[str, str]]) -> list[float]:
     return run_scorer("metricx", [{"src": s, "mt": m} for s, m in pairs])
 
 
-def comet_kiwi(pairs: list[tuple[str, str]]) -> list[float]:
-    """CometKiwi。大きいほど良い。HF_TOKEN と利用規約への同意が要る。"""
-    return run_scorer("cometkiwi", [{"src": s, "mt": m} for s, m in pairs])
-
-
 def rtf(seconds: float, audio_seconds: float) -> float:
     """処理時間 ÷ 音声の長さ。小さいほど速い。"""
     return seconds / audio_seconds

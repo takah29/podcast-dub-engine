@@ -54,11 +54,9 @@ def run(args: list[str]) -> None:
                 turns.save(work / "turns.json")
             else:
                 link(src, work / "turns.json")
-            params = dict(conf["params"])
-            if conf.get("alt"):
-                alt = RUNS / "asr" / conf["alt"] / ep_name(ep) / "asr.json"
-                params["alt_asr"] = str(alt)
-            rec = stage("translate", ep, work, {"adapter": conf["adapter"], "params": params})
+            rec = stage(
+                "translate", ep, work, {"adapter": conf["adapter"], "params": conf["params"]}
+            )
             print(name, ep_name(ep), rec and (rec["seconds"], rec["peak_vram_mb"], rec["metrics"]))
 
 
