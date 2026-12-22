@@ -92,6 +92,8 @@ uv run dub run episode.mp3 --workdir work/ep1 --show-dir shows/my-show --meta me
 
 入力と出力は同じ形です(`dub_core.schemas.Texts`)。`texts` は順に訳し、前の訳を後の訳の文脈に使います。改行と、URL だけの行はそのまま残ります。`dub run` と同じロックを使うので、変換中は終了コード 3 になります。
 
+出力は、1件訳し終えるごとに書き直します。途中で止めても、訳し終えた分は残ります。
+
 ```json
 {"items": [{"id": "ep1", "context": "番組名", "texts": ["回のタイトル", "紹介文"]}]}
 ```

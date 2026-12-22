@@ -78,7 +78,7 @@ def run(argv: list[str] | None = None) -> int:
     from .config import load_config, load_selected, save_selected
     from .envs import EnvError, adapter_stages, setup_all
     from .fsutil import write_atomic
-    from .runner import STAGE_NAMES, BusyError, Runner, StageError, run_lock
+    from .runner import STAGE_NAMES, TEXT, BusyError, Runner, StageError, run_lock
     from .schemas import Meta, Texts
 
     def on_term(*_):
@@ -107,7 +107,14 @@ def run(argv: list[str] | None = None) -> int:
             Texts.load(a.input)  # 形の誤りは、モデルを読み込む前に知らせる
             with run_lock(wait=a.wait), tempfile.TemporaryDirectory(prefix="dub-text-") as tmp:
                 work = Path(tmp)
-                done = Runner(config, work, work / "show", a.input, Meta()).translate_text()
+                done = work / TEXT.outputs[0]
+
+                def log(line: str) -> None:
+                    if done.exists():  # 1件ごとに、訳し終えた分を渡す
+                        write_atomic(a.output, done.read_bytes())
+                    print(line)
+
+                Runner(config, work, work / "show", a.input, Meta(), log).translate_text()
                 write_atomic(a.output, done.read_bytes())
             return EXIT_OK
 

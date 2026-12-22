@@ -42,6 +42,8 @@ class AdapterImpl(Plamo):
                     )
                     for text in item.texts
                 ]
+                # 途中で止められても、訳し終えた分を使えるように
+                Texts(items=doc.items[:n]).save(ctx.path("texts.json"))
                 ctx.log(f"{n}/{len(doc.items)} 件")
         finally:
             server.stop()

@@ -286,10 +286,12 @@ from dub_core.stage_api import Adapter
 class AdapterImpl(Adapter):
     def run(self, ctx):
         doc = Texts.load(ctx.source)
-        for i in doc.items:
+        for n, i in enumerate(doc.items, 1):
+            if i.id == "bad":
+                raise RuntimeError
             i.texts = [f"{i.context}:{t}" for t in i.texts]
-        ctx.log("1/1 件")
-        doc.save(ctx.path("texts.json"))
+            Texts(items=doc.items[:n]).save(ctx.path("texts.json"))
+            ctx.log(f"{n}/{len(doc.items)} 件")
 """
 
 
@@ -302,6 +304,11 @@ def test_translate_text(dummy, capsys):
     assert cli.run(["translate-text", str(src), str(dst)]) == cli.EXIT_OK
     assert "[translate] 1/1 件" in capsys.readouterr().out
     assert json.loads(dst.read_text())["items"][0]["texts"] == ["番組:Title", "番組:a\nb"]
+
+    # 途中で終わっても、訳し終えた分は残る
+    src.write_text('{"items": [{"id": "e2", "texts": ["x"]}, {"id": "bad", "texts": ["y"]}]}')
+    assert cli.run(["translate-text", str(src), str(dst)]) == cli.EXIT_FAILED
+    assert [i["id"] for i in json.loads(dst.read_text())["items"]] == ["e2"]
 
     with runner.run_lock():
         assert cli.run(["translate-text", str(src), str(dst)]) == cli.EXIT_BUSY
