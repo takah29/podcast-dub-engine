@@ -98,7 +98,7 @@ class AdapterImpl(LlamaCpp):
             if not out[t.id]:
                 raise RuntimeError(f"PLaMo の訳が空です: {t.id}")
             if (i + 1) % 10 == 0 or i + 1 == len(todo):
-                self.ctx.log(f"PLaMo {i + 1}/{len(todo)} 発話")
+                self.ctx.log(f"下訳 {i + 1}/{len(todo)} 発話")
         return out
 
     def _complete(self, url: str, prompt: str) -> str:

@@ -8,6 +8,7 @@
 ## 必要なもの
 
 - Linux、NVIDIA GPU(CUDA 12.8 以降に対応したドライバ、VRAM 16GB を想定)
+- メインメモリ 64GB を想定(翻訳中に約 27GB 使う)
 - [uv](https://docs.astral.sh/uv/) と ffmpeg
 - ディスクの空き 50GB ほど(モデルの重みが約 33GB、ステージの環境が約 14GB)
 

@@ -79,10 +79,17 @@ class TranslateAdapter(Adapter):
     ) -> str:
         """schema に沿った JSON の文字列を返す。think なら、考えてから答えさせる(対応するモデルだけ)。"""
 
-    def _map(self, fn, items: list) -> list:
-        """互いに独立した問い合わせを、同時に流す。結果は items の順。"""
+    def _map(self, fn, items: list, step: str = "") -> list:
+        """互いに独立した問い合わせを、同時に流す。結果は items の順。step を渡せば、進み具合を出す。"""
+        out: list = []
+        if step and items:
+            self.ctx.log(f"{step} 0/{len(items)} 件")
         with ThreadPoolExecutor(self.workers) as ex:
-            return list(ex.map(fn, items))
+            for r in ex.map(fn, items):
+                out.append(r)
+                if step and (len(out) % 10 == 0 or len(out) == len(items)):
+                    self.ctx.log(f"{step} {len(out)}/{len(items)} 件")
+        return out
 
     def run(self, ctx: StageContext) -> None:
         self.ctx = ctx
@@ -152,7 +159,7 @@ class TranslateAdapter(Adapter):
         done: dict[str, TranslationItem] = {}
         for window in self._windows(todo):
             self._translate(window, todo, done, brief, drafts or {})
-            self.ctx.log(f"{len(done)}/{len(todo)} 発話")
+            self.ctx.log(f"{'仕上げ' if drafts else '訳'} {len(done)}/{len(todo)} 発話")
         return done
 
     def _info(self) -> str:
@@ -373,7 +380,7 @@ class TranslateAdapter(Adapter):
             return small_fixes(old, new.strip())
 
         todo = [k for k, i in done.items() if not i.skip]
-        for k, ja in zip(todo, self._map(one, todo), strict=True):
+        for k, ja in zip(todo, self._map(one, todo, "校正"), strict=True):
             if ja != done[k].ja:
                 self.ctx.log(f"字句を校正: {k} {changes(done[k].ja, ja)}")
                 done[k] = done[k].model_copy(update={"ja": ja})
@@ -411,7 +418,7 @@ class TranslateAdapter(Adapter):
         parts = [words[n : n + batch] for n in range(0, len(words), batch)]
         plans = {
             f["word"]: f["reading"]
-            for fixes in self._map(ask, parts)
+            for fixes in self._map(ask, parts, "読みの確認")
             for f in fixes
             if normalize_reading(f["reading"]) != normalize_reading(seen[f["word"]][0])
         }
@@ -465,7 +472,7 @@ class TranslateAdapter(Adapter):
             for i, t in enumerate(shown)
             if len(t.text.split()) <= self.p["short_words"] and (only is None or t.id in only)
         ]
-        got = self._map(one, todo)
+        got = self._map(one, todo, "見直し(短い発話)")
         return {shown[i].id: plan for i, plan in zip(todo, got, strict=True) if plan}
 
     def _pair_fixes(self, turns, done, brief) -> dict[str, tuple[str, str]]:
@@ -497,7 +504,7 @@ class TranslateAdapter(Adapter):
             return None
 
         todo = [i for i, t in enumerate(shown) if len(t.text.split()) > self.p["short_words"]]
-        got = self._map(one, todo)
+        got = self._map(one, todo, "見直し(語句)")
         return {shown[i].id: plan for i, plan in zip(todo, got, strict=True) if plan}
 
     def _ask_short(self, user: str, old: str, seed: int, think: bool = False) -> str | None:
@@ -550,7 +557,9 @@ class TranslateAdapter(Adapter):
             return True
 
         todo = sorted(good)
-        return {k for k, ok in zip(todo, self._map(better, todo), strict=True) if ok}
+        return {
+            k for k, ok in zip(todo, self._map(better, todo, "直した案の審査"), strict=True) if ok
+        }
 
     def _find_fixes(self, turns, done, brief, seed: int = 0) -> dict[str, tuple[str, str]]:
         """校閲で見つけた問題と、直した案。"""
@@ -591,7 +600,8 @@ class TranslateAdapter(Adapter):
                 self.ctx.log(f"見直しを省略: {ids[0]}〜{ids[-1]} {e}")
                 return []
 
-        found = [i for fixes in self._map(one, self._windows(turns)) for i in fixes]
+        step = f"見直し(全体、{seed + 1}回目)"
+        found = [i for fixes in self._map(one, self._windows(turns), step) for i in fixes]
         return {i["id"]: (i["problem"], i["ja"]) for i in found if i["ja"] != done[i["id"]].ja}
 
     def _json(
