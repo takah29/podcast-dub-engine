@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import __version__
 from .config import Config, StageConfig, digest
-from .envs import clean_environ, resolve_env, stage_dir
+from .envs import clean_environ, needed_adapters, resolve_env, stage_dir
 from .gpu import VramMonitor
 from .paths import lock_path
 from .schemas import Manifest, Meta, StageRecord, StageRequest, StageResult
@@ -244,8 +244,11 @@ class Runner:
 
     def _spawn(self, sd: StageDef, sc: StageConfig) -> tuple[StageResult, int | None]:
         env = resolve_env(sd.name, sc.adapter)
-        if not env.ready():
-            raise StageError(f"{env.name} の環境がありません。先に `dub setup` を実行してください")
+        for e in (resolve_env(sd.name, a) for a in needed_adapters(sd.name, sc.adapter)):
+            if not e.ready():
+                raise StageError(
+                    f"{e.name} の環境がありません。先に `dub setup` を実行してください"
+                )
         logs = self.workdir / "logs"
         logs.mkdir(exist_ok=True)
         req = StageRequest(

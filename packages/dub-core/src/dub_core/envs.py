@@ -65,6 +65,14 @@ def resolve_env(stage: str, adapter: str) -> StageEnv:
     return StageEnv(name, project, env_root() / name)
 
 
+def needed_adapters(stage: str, adapter: str) -> list[str]:
+    """adapter と、それが中で使う同じステージの adapter(pyproject.toml の tool.dub.needs)。"""
+    conf = tomllib.loads(
+        (resolve_env(stage, adapter).project / "pyproject.toml").read_text("utf-8")
+    )
+    return [adapter, *conf.get("tool", {}).get("dub", {}).get("needs", [])]
+
+
 def clean_environ() -> dict[str, str]:
     """ステージのプロセスに渡す環境変数。呼び出し側の Python と CUDA の設定を持ち込まない。
 
@@ -143,12 +151,14 @@ def adapter_stages() -> dict[str, str]:
 def setup_all(config: Config, log=print, models: bool = True) -> None:
     done: set[str] = set()
     for stage, sc in config.stages.items():
-        env = resolve_env(stage, sc.adapter)
-        if env.name not in done:
-            setup_env(env, log)
-            done.add(env.name)
+        for name in needed_adapters(stage, sc.adapter):
+            env = resolve_env(stage, name)
+            if env.name not in done:
+                setup_env(env, log)
+                done.add(env.name)
     if models:
         for stage, sc in config.stages.items():
-            log(f"[setup] {stage}: モデルを確認中 ({sc.adapter})")
-            fetch_models(stage, sc.adapter, sc.params, log)
+            for name in needed_adapters(stage, sc.adapter):
+                log(f"[setup] {stage}: モデルを確認中 ({name})")
+                fetch_models(stage, name, sc.params if name == sc.adapter else {}, log)
     log("[setup] 準備が終わりました")

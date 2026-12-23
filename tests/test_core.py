@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -329,3 +330,29 @@ def test_translate_text(dummy, capsys):
         assert cli.run(["translate-text", str(src), str(dst)]) == cli.EXIT_BUSY
     src.write_text('{"items": [{"texts": "x"}]}')
     assert cli.run(["translate-text", str(src), str(dst)]) == cli.EXIT_FAILED
+
+
+def test_adapter_can_need_another_adapters_env(dummy, capfd):
+    """中で使う adapter の環境とモデルも `dub setup` でそろい、無ければ実行前に知らせる。"""
+    tmp, audio, root = dummy
+    ad = root / "stages/tts/adapters"
+    text = (ad / "dummy.py").read_text()
+    (ad / "maker.py").write_text(
+        text + "\n    def fetch(self, log):\n        log('maker ' + self.p['text'])\n"
+    )
+    (ad / "main").mkdir()
+    (ad / "main/__init__.py").write_text(text)
+    (ad / "main/pyproject.toml").write_text(
+        "[project]\nname='m'\nversion='0'\n[tool.dub]\nneeds=['maker']\n"
+    )
+    (ad / "main/uv.lock").write_text("")
+    env = envs.resolve_env("tts", "main")
+    shutil.copytree(envs.resolve_env("tts", "dummy").path, env.path)
+    (env.path / envs.STAMP).write_text(env.lock_digest())
+    assert envs.needed_adapters("tts", "main") == ["main", "maker"]
+    # main 用の設定は、maker には渡さない
+    c = conf(tmp, tts={"adapter": "main", "params": {"text": "y"}})
+    assert cli.run(["setup", "--config", c]) == 0 and "maker x" in capfd.readouterr().out
+    (envs.resolve_env("tts", "maker").path / envs.STAMP).unlink()
+    assert cli.run(["run", str(audio), "--workdir", str(tmp / "w"), "--config", c]) == 1
+    assert "dub setup" in capfd.readouterr().err

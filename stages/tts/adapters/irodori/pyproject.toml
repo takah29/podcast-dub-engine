@@ -21,4 +21,5 @@ url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 
 [tool.dub]
+needs = ["voxcpm2"]  # 複製の手本を日本語にするために使う(_ja_ref.py)
 cuda_torch = true

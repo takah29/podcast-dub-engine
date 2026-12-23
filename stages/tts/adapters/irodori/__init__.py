@@ -3,16 +3,19 @@
 from pathlib import Path
 
 import numpy as np
+from dub_core.schemas import Ref
 from dub_core.stage_api import StageContext
 from irodori_tts.checkpoint import download_hf_checkpoint
 from irodori_tts.inference_runtime import InferenceRuntime, RuntimeKey
 from irodori_tts.request import SamplingRequest
 
 from .._common import COMMON_DEFAULTS, DESIGN_TEXT, Job, TtsAdapter
+from .._ja_ref import japanese_refs
 
 
 class AdapterImpl(TtsAdapter):
     STYLE = True
+    ja_refs: frozenset[str] = frozenset()  # 日本語の手本のパス
     DEFAULTS = {
         **COMMON_DEFAULTS,
         # -MF を付けると、4段で作る蒸留版(約5倍速い。声の説明 design は使えない)
@@ -22,9 +25,11 @@ class AdapterImpl(TtsAdapter):
         "style": "",  # 話し方の説明(日本語か英語)
         # 各文の先頭に付ける話し方の札(英語)。札の無い文は平板になりやすい。空なら付けない
         "tag": "[relaxed, conversational]",
-        # 手本の効き方。下げると、手本の話し方(語尾の伸び、英語の抑揚)が移りにくくなるが、
-        # 声も似なくなる。3 くらいまでが目安。-MF では効かない
-        "speaker_scale": 5.0,
+        # 声を複製するとき、元の英語の音声から日本語の手本を作り、それを使う。英語の手本では、
+        # 語尾の伸びや英語の抑揚まで移るため。False なら英語の手本をそのまま使う
+        "ja_ref": True,
+        # 日本語の手本で読むときの、話し方の説明(style の指定があれば、そちらを使う)
+        "clone_style": "自然な日本語の話し方。標準語の抑揚で、語尾を伸ばさず、歯切れよく話す。",
     }
 
     def fetch(self, log) -> None:
@@ -40,6 +45,13 @@ class AdapterImpl(TtsAdapter):
             )
         )
         return self.p["model"]
+
+    def clone_refs(self, refs: dict[str, Ref]) -> dict[str, Ref]:
+        if not self.p["ja_ref"]:
+            return refs
+        out = japanese_refs(self.ctx, refs)
+        self.ja_refs = frozenset(out[k].path for k in refs if out[k].path != refs[k].path)
+        return out
 
     def _generate(self, **kw) -> tuple[np.ndarray, int]:
         r = self.model.synthesize(SamplingRequest(num_steps=self.p["steps"], **kw))
@@ -57,11 +69,13 @@ class AdapterImpl(TtsAdapter):
                 "continuation_wav": str(self.ctx.path(job.prev[0])),
                 "original_text": self.p["tag"] + job.prev[1],
             }
+        style = job.style or self.p["style"]
+        if not style and job.ref.path in self.ja_refs:
+            style = self.p["clone_style"]
         return self._generate(
             text=self.p["tag"] + job.text,
             ref_wav=str(ref_wav),
-            style_caption=job.style or self.p["style"] or None,
-            cfg_scale_speaker=self.p["speaker_scale"],
+            style_caption=style or None,
             seed=seed,
             **kw,
         )

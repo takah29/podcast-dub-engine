@@ -184,6 +184,10 @@ class TtsAdapter(Adapter):
         """声の説明から手本の音声を作る。対応するモデルだけが実装する。"""
         raise ValueError(f"{type(self).__module__} は、声の説明 (design) に対応していません")
 
+    def clone_refs(self, refs: dict[str, Ref]) -> dict[str, Ref]:
+        """声を複製する話者の手本を、モデルに合うものに替える。モデルを読み込む前に呼ばれる。"""
+        return refs
+
     def _voices(self, speakers: list[str], names: dict[str, str]) -> dict[str, dict]:
         """設定の声の指定を、話者の記号ごとにまとめる。"""
         out, used = {}, set()
@@ -322,6 +326,9 @@ class TtsAdapter(Adapter):
             if not refs[spk].path or refs[spk].duration < self.p["min_ref_sec"]:
                 ctx.log(f"{names.get(spk) or spk}: 手本が短すぎるので、標準音声で読みます")
                 refs[spk] = ref
+        clones = {k: refs[k] for k, std in self.standard.items() if refs[k] is not std}
+        if clones:
+            refs |= self.clone_refs(clones)
         self.pitch: dict[Path, float | None] = {}
         self.name = name = self.load(ctx)
         for spk, v in voices.items():
