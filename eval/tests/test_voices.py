@@ -307,9 +307,9 @@ def test_usual_pitch_follows_the_spoken_sentences(tmp_path):
     a, ref = make(Fake, tmp_path, {}), tmp_path / "r.wav"
     a.pitch[ref] = 100.0
     assert a._usual_pitch(ref) == 100.0
-    a.spoken_pitch[ref] = [115.0] * 4
+    a.spoken_pitch[ref] = [115.0] * 2
     assert a._usual_pitch(ref) == 100.0  # 文が少ないうちは手本と比べる
-    a.spoken_pitch[ref] = [115.0] * 5
+    a.spoken_pitch[ref] = [115.0] * 3
     assert a._usual_pitch(ref) == 115.0
     a.spoken_pitch[ref] = [200.0] * 5  # 手本から離れすぎない
     assert octaves(a._usual_pitch(ref), 100.0) == pytest.approx(0.25)

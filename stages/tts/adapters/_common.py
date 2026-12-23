@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import io
 import json
+import time
 from abc import abstractmethod
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -81,7 +83,7 @@ VOICES_DIR = Path(__file__).resolve().parent.parent / "voices"
 HIGH_SPEAKER, HIGH_PRESET = 158, 200  # これ以上の高さ(Hz)を、高い声の話者 / 高い声の手本とみなす
 MISSED = 0.051  # 読み違えた語があるときに足す。目標(cer_target)を必ず超えるようにする
 PITCH_LIMIT = 0.3  # 普段の声との高さの隔たり(オクターブ)。これを超えたら、声が崩れたとみなす
-USUAL_COUNT = 5  # 普段の声の高さを、手本ではなく読み上げた文から決めるのに要る文の数
+USUAL_COUNT = 3  # 普段の声の高さを、手本ではなく読み上げた文から決めるのに要る文の数
 USUAL_RANGE = 0.25  # 普段の声の高さを、手本から離してよい幅(オクターブ)
 
 
@@ -122,6 +124,27 @@ def max_seconds(text: str) -> float:
     自然な日本語は1秒に 4 字以上なので、2.5 字まで遅くても収まるようにする。
     """
     return 4.0 + len(text) / 2.5
+
+
+def free_gpu_memory() -> None:
+    """PyTorch が次のために取っておいている、使っていない GPU メモリを返させる。"""
+    import torch
+
+    gc.collect()
+    torch.cuda.empty_cache()
+
+
+def with_memory(fn, *args):
+    """GPU のメモリが足りなければ、空けてやり直す。画面表示など、ほかのソフトと分け合っているため。"""
+    for wait in (0, 20, None):
+        try:
+            return fn(*args)
+        except RuntimeError as e:
+            if wait is None or "out of memory" not in str(e):
+                raise
+        # except の中では、失敗した処理のデータがまだ残っている
+        free_gpu_memory()
+        time.sleep(wait)
 
 
 class Judge:
@@ -182,7 +205,7 @@ class TtsAdapter(Adapter):
     def __init__(self, params: dict):
         super().__init__(params)
         self.pitch: dict[Path, float | None] = {}  # 手本 → 手本の高さ
-        self.spoken_pitch: dict[Path, list[float]] = {}  # 手本 → 合格した文の高さ
+        self.spoken_pitch: dict[Path, list[float]] = {}  # 手本 → 読み上げた文の高さ
 
     def fetch(self, log) -> None:
         from faster_whisper import download_model
@@ -513,7 +536,12 @@ class TtsAdapter(Adapter):
         return seg
 
     def _note_pitch(self, job: Job, seg: TtsSegment) -> None:
-        if seg.status == "failed" or seg.duration <= 1.5:
+        """話者の普段の高さを知るために、読み上げた文の高さを覚える。
+
+        不合格の文も数える。手本より高く落ち着く話者は、はじめの文がどれも不合格になり、
+        合格した文だけでは、いつまでも普段の高さが分からない。
+        """
+        if seg.duration <= 1.5:  # 短い文は測り違える
             return
         x, sr = sf.read(self.ctx.path(seg.path), dtype="float32", always_2d=True)
         if p := median_pitch(x.mean(1), sr):
@@ -535,11 +563,11 @@ class TtsAdapter(Adapter):
         """1回読ませる。ごく短い文は1回おきに前置きを付けて読ませ、切り出す。切れなければそのまま読む。"""
         carrier = self.p["carrier"]
         if carrier and size <= self.p["carrier_moras"] and attempt % 2 == 0:
-            x, sr = self.synthesize(replace(job, text=carrier + text), ref_path, seed)
+            x, sr = with_memory(self.synthesize, replace(job, text=carrier + text), ref_path, seed)
             head = moras(carrier)
             if (y := cut_after_carrier(x, sr, head / (head + size))) is not None:
                 return y, sr
-        return self.synthesize(replace(job, text=text), ref_path, seed)
+        return with_memory(self.synthesize, replace(job, text=text), ref_path, seed)
 
     def _try(self, job: Job, rel: str, judge: Judge, seed: int, dst: Path) -> TtsSegment:
         tmp = self.ctx.path("tts", "_try.wav")
@@ -559,7 +587,7 @@ class TtsAdapter(Adapter):
             x, sr = self._say(job, text, ref_path, seed + n, size, n)
             x = trim_silence(x, sr)
             sf.write(tmp, x, sr)
-            heard = judge.hear(x, sr)
+            heard = with_memory(judge.hear, x, sr)
             # 書き取りに漢字で出た語も、確かめた読みで比べる(人新世 → ひとしんせい)
             said, got = (
                 apply_readings(job.text, self.readings),

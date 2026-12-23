@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from abc import abstractmethod
 from collections import Counter
@@ -38,6 +39,9 @@ COMMON_DEFAULTS = {
     "context_turns": 8,  # 文脈として渡す、訳済みの発話の数
     "lookahead_turns": 2,
     "retries": 2,
+    # 広告探しと下調べは台本を通して読ませる。これより長い台本(字数。1時間半ほど)は、分けて読ませる。
+    # 目安は英語 3 字で 1 トークン。LLM の文脈の長さ(ctx_size)に、答えと合わせて収まるようにする
+    "script_chars": 90_000,
     "short_words": 7,  # 見直しで、この語数以下の発話は、前後の会話と合っているかを1つずつ確かめる
     "ad_votes": 3,  # 広告を探す回数。半分を超えて挙がった文だけを省く(本編を省く間違いを防ぐ)
     "review_passes": 2,  # 見直しで問題を探す回数。1回では見逃しがあるので、乱数を変えて繰り返す
@@ -53,6 +57,33 @@ AD_BREAK = re.compile(
     r"|^\W*(?:and )?(?:we'll|we will) be (?:right )?back\b[^,]{0,30}$",
     re.IGNORECASE,
 )
+
+
+def split_script(lines: list[str], limit: int) -> list[range]:
+    """台本の行を、どれもおよそ limit 字までの、同じくらいの長さに分ける(行の番号の範囲)。"""
+    total = sum(len(x) + 1 for x in lines)
+    each = total / max(1, math.ceil(total / limit))
+    out, start, size = [], 0, 0
+    for i, x in enumerate(lines):
+        if i > start and size + (len(x) + 1) / 2 > each:
+            out.append(range(start, i))
+            start, size = i, 0
+        size += len(x) + 1
+    return [*out, range(start, len(lines))] if lines else []
+
+
+def merge_briefs(a: dict, b: dict) -> dict:
+    """台本を分けて読ませた下調べを、1つにまとめる。食い違えば、先の部分(a)に合わせる。"""
+    speakers = {s["speaker"]: s for s in a["speakers"]}
+    for s in b["speakers"]:
+        # 名前は、後の部分で初めて分かることがある
+        if not speakers.get(s["speaker"], {}).get("name"):
+            speakers[s["speaker"]] = s
+    terms = {t["en"]: t for t in a["terms"]}
+    for t in b["terms"]:
+        old = terms.get(t["en"])
+        terms[t["en"]] = {**old, "heard": [*old["heard"], *t["heard"]]} if old else t
+    return {"speakers": list(speakers.values()), "terms": list(terms.values())}
 
 
 class TranslateAdapter(Adapter):
@@ -174,6 +205,20 @@ class TranslateAdapter(Adapter):
         sents: list[tuple[Turn, str]] = []
         for t in turns:
             sents += [(t, s) for s in re.findall(r".+?(?:[.?!](?=\s|$)|$)\s*", t.text)]
+        cut: set[int] = set()
+        what: list[str] = []
+        lines = [f"{i} {t.speaker}: {s.strip()}" for i, (t, s) in enumerate(sents)]
+        for part in split_script(lines, self.p["script_chars"]):
+            c, w = self._find_ads(sents[part.start : part.stop])
+            cut |= {part.start + i for i in c}
+            what += w
+        cut |= {i for i, (_, s) in enumerate(sents) if AD_BREAK.search(s.strip())}
+        for t in {id(t): t for i, (t, _) in enumerate(sents) if i in cut}.values():
+            t.text = "".join(s for i, (u, s) in enumerate(sents) if u is t and i not in cut).strip()
+        return what
+
+    def _find_ads(self, sents: list[tuple[Turn, str]]) -> tuple[set[int], list[str]]:
+        """広告の文の番号と、何の広告か。"""
         n = len(sents)
         script = "\n".join(f"{i} {t.speaker}: {s.strip()}" for i, (t, s) in enumerate(sents))
 
@@ -196,28 +241,39 @@ class TranslateAdapter(Adapter):
         cut = {i for i, c in count.items() if c * 2 > len(votes)}
         cut -= answers_in_ads([(t.speaker, s) for t, s in sents], cut)
         found = [a for a in max(votes, key=len) if cut & set(range(a["first"], a["last"] + 1))]
-        cut |= {i for i, (_, s) in enumerate(sents) if AD_BREAK.search(s.strip())}
-        for t in {id(t): t for i, (t, _) in enumerate(sents) if i in cut}.values():
-            t.text = "".join(s for i, (u, s) in enumerate(sents) if u is t and i not in cut).strip()
         for a in found:
             self.ctx.log(f"広告を省略: {a['what']} ({a['last'] - a['first'] + 1} 文)")
-        return [a["what"] for a in found]
+        return cut, [a["what"] for a in found]
 
     # ---- 下調べ ----
 
     def _brief(self, turns: list[Turn]) -> tuple[list[SpeakerStyle], dict[str, str]]:
         m = self.ctx.meta
-        script = "\n".join(f"{t.speaker}: {t.text}" for t in turns)
+        lines = [f"{t.speaker}: {t.text}" for t in turns]
+        script = "\n".join(lines)
         path = self.ctx.show_dir / "dict.yaml"
         saved = self._load_dict(path)
-        known = "".join(f"- {k} → {v}\n" for k, v in {**saved, **m.glossary}.items())
-        known = f"\n番組の辞書(正しい表記と読み):\n{known}" if known else ""
         # 話者ごとの声は、名前で覚えている。表記が揺れると、同じ人が回によって別の声になる
         people = list(self._load_dict(self.ctx.show_dir / "voices.yaml"))
-        if people:
-            known += f"\nこれまでの回の話者(同じ人なら、必ずこの表記にする): {'、'.join(people)}\n"
-        user = P.BRIEF_USER.format(info=self._info(), known=known, script=script)
-        d = self._json(P.BRIEF_SYSTEM, user, P.BRIEF_SCHEMA, lambda d: None)
+        d: dict = {"speakers": [], "terms": []}
+        for part in split_script(lines, self.p["script_chars"]):
+            # 分けて読ませるときは、前の部分で決めた用語と話者を伝えて、表記をそろえる
+            terms = {**{t["en"]: t["ja"] for t in d["terms"]}, **saved, **m.glossary}
+            known = "".join(f"- {k} → {v}\n" for k, v in terms.items())
+            known = f"\n番組の辞書(正しい表記と読み):\n{known}" if known else ""
+            if people:
+                known += (
+                    f"\nこれまでの回の話者(同じ人なら、必ずこの表記にする): {'、'.join(people)}\n"
+                )
+            if d["speakers"]:
+                known += "\nこの回の、ここまでの話者:\n" + "".join(
+                    f"- {s['speaker']}: {s['name'] or '名前は不明'}、{s['role']}\n"
+                    for s in d["speakers"]
+                )
+            text = "\n".join(lines[part.start : part.stop])
+            user = P.BRIEF_USER.format(info=self._info(), known=known, script=text)
+            got = self._json(P.BRIEF_SYSTEM, user, P.BRIEF_SCHEMA, lambda d: None)
+            d = merge_briefs(d, got)
         ids = list(dict.fromkeys(t.speaker for t in turns))
         got = {s["speaker"]: SpeakerStyle(**s) for s in d["speakers"]}
         speakers = [got.get(i) or SpeakerStyle(speaker=i) for i in ids]
