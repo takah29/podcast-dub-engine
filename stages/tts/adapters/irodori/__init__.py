@@ -22,6 +22,9 @@ class AdapterImpl(TtsAdapter):
         "style": "",  # 話し方の説明(日本語か英語)
         # 各文の先頭に付ける話し方の札(英語)。札の無い文は平板になりやすい。空なら付けない
         "tag": "[relaxed, conversational]",
+        # 手本の効き方。下げると、手本の話し方(語尾の伸び、英語の抑揚)が移りにくくなるが、
+        # 声も似なくなる。3 くらいまでが目安。-MF では効かない
+        "speaker_scale": 5.0,
     }
 
     def fetch(self, log) -> None:
@@ -58,6 +61,7 @@ class AdapterImpl(TtsAdapter):
             text=self.p["tag"] + job.text,
             ref_wav=str(ref_wav),
             style_caption=job.style or self.p["style"] or None,
+            cfg_scale_speaker=self.p["speaker_scale"],
             seed=seed,
             **kw,
         )
