@@ -68,7 +68,7 @@ uv run dub run episode.mp3 --workdir work/ep1 --show-dir shows/my-show --meta me
 |---|---|
 | 0 | 成功 |
 | 1 | 失敗。`<workdir>/logs/<stage>.log` に詳細がある。再実行すると続きから再開する |
-| 2 | 完了したが、一部の文を標準音声(同梱の声)で代替した |
+| 2 | 完了したが、声の手本が短すぎる話者を標準音声(同梱の声)で読んだ |
 | 3 | 別の `dub` が実行中(GPU を使うジョブは常に1本) |
 | 64 | 引数の誤り |
 

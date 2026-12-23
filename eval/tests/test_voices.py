@@ -207,12 +207,15 @@ def fallback_case(tmp_path, ref):
     return a, judge, job
 
 
-def test_failed_sentence_uses_standard_voice(tmp_path):
+def test_failed_sentence_keeps_the_speakers_voice(tmp_path):
     sf.write(tmp_path / "s1.wav", TONE, 48000)
     a, judge, job = fallback_case(tmp_path, Ref(speaker="S1", path="s1.wav", duration=9))
+    logs: list[str] = []
+    a.ctx.log = logs.append
     seg = a._make(job, "tts/u0001_00.wav", judge)
-    assert (seg.status, seg.heard) == ("fallback", "こんにちは、皆さん。")
+    assert (seg.status, seg.heard) == ("failed", "まったく違う文")
     assert (tmp_path / seg.path).exists()
+    assert "読みの違い" in logs[-1]
 
 
 def test_speaker_without_reference_uses_standard_voice(tmp_path):

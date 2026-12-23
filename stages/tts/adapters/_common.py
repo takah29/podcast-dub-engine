@@ -288,7 +288,7 @@ class TtsAdapter(Adapter):
         return median_pitch(x.mean(1), sr)
 
     def _standard(self, refs: dict[str, Ref], voices: dict, weight: dict) -> dict[str, Ref]:
-        """声を複製する話者ごとの、代わりに使う標準音声(声の高さの近い、同梱の声)。"""
+        """声を複製する話者ごとの、手本が短すぎるときに使う標準音声(高さの近い、同梱の声)。"""
         clones = {
             k: r
             for k, r in refs.items()
@@ -485,27 +485,13 @@ class TtsAdapter(Adapter):
     ) -> TtsSegment:
         """1文を読み上げ、音声を dst(既定は rel)に置く。
 
-        複製した声でどうしても失敗する文は、標準音声で読み直す。
+        不合格のままでも、いちばん良かったものを使う。同梱の声で読み直すと、急に別人の声になり、
+        多少の読み違いや高さのずれより気になるため。
         """
         seed = self.p["seed"] if seed is None else seed
-        dst = dst or self.ctx.path(rel)
-        seg = self._try(job, rel, judge, seed, dst)
-        std = self.standard.get(job.ref.speaker)
-        if std is None:
-            return seg
-        if job.ref is not std and seg.status == "failed":
-            alt = dst.with_name(dst.stem + ".std.wav")
-            other = self._try(replace(job, ref=std), rel, judge, seed, alt)
-            if other.cer >= seg.cer:
-                alt.unlink()
-                return seg
-            replace_durably(alt, dst)
-            self.ctx.log(f"{rel}: 標準音声で代替")
-            other.attempts += seg.attempts
-            seg = other
-        elif job.ref is not std:
-            return seg
-        if seg.status == "ok":
+        seg = self._try(job, rel, judge, seed, dst or self.ctx.path(rel))
+        # 手本が短すぎて、最初から最後まで標準音声で読む話者
+        if seg.status == "ok" and job.ref is self.standard.get(job.ref.speaker):
             seg.status = "fallback"
         return seg
 
@@ -543,16 +529,20 @@ class TtsAdapter(Adapter):
                 apply_readings(heard, self.readings),
             )
             c = reading_cer(said, got)
+            why = [f"読みの違い {c:.0%}"]
             if numbers := missing_numbers(job.text, heard):
                 c += 1.0  # 数字の読み違いは、字数が少なくても意味が変わるので不合格にする
                 self.ctx.log(f"{rel}: 数字 {numbers} が聞き取れない")
+                why.append(f"数字 {numbers} が聞き取れない")
             if len(x) / sr > 0.8 + 0.25 * size:
                 c += 0.5  # 文の長さに対して長すぎる。息やうなり声が付いている
+                why.append("長すぎる")
             # 声の高さが手本から大きく外れたら、別人の声に聞こえる。短い文は測り違えるので見ない
             f0 = pitch_track(x, sr) if len(x) > 1.5 * sr else np.zeros(0)
             drift = octaves(float(np.median(f0)), self.pitch[ref_path]) if len(f0) >= 5 else 0.0
             if drift > PITCH_LIMIT:
                 c += min(drift, 1.0) / 2
+                why.append(f"声の高さのずれ {drift:.2f} オクターブ")
             # 1語だけの読み違いと、出だしなど一部だけ高さが外れた文は、合否は変えずに作り直す。
             # 同じくらいなら、それの無い方を選ぶ
             s = c + (MISSED if missed_nouns(said, got) else 0.0)
@@ -560,7 +550,7 @@ class TtsAdapter(Adapter):
             if self.p["pitch_part_limit"] and part > self.p["pitch_part_limit"]:
                 s += min(part, 1.0) / 2
             if s < score:
-                score = s
+                score, reason = s, "、".join(why)
                 replace_durably(tmp, dst)
                 best = TtsSegment(
                     utt_id=job.utt_id,
@@ -577,4 +567,6 @@ class TtsAdapter(Adapter):
             text = kana_for_missed(text, heard)
         tmp.unlink(missing_ok=True)
         best.status = "ok" if best.cer <= self.p["cer_threshold"] else "failed"
+        if best.status == "failed":
+            self.ctx.log(f"{rel}: {best.attempts} 回作っても不合格({reason})「{best.heard}」")
         return best

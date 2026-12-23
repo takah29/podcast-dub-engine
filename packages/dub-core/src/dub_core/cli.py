@@ -24,7 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap = Parser(
         prog="dub",
         description="英語ポッドキャストの音声を、話者の声質を保った日本語音声に変換する",
-        epilog="終了コード: 0=成功 1=失敗 2=完了(一部の文を標準音声で代替) 3=別の dub が実行中 64=引数の誤り",
+        epilog="終了コード: 0=成功 1=失敗 2=完了(一部の話者を標準音声で代替) 3=別の dub が実行中 64=引数の誤り",
     )
     ap.add_argument("--version", action="version", version=f"dub {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True, parser_class=Parser)
