@@ -161,6 +161,14 @@ def apply_readings(text: str, readings: dict[str, str]) -> str:
     return text
 
 
+def _was_heard(read: str, got: str) -> bool:
+    """語の読みが、聞き取り結果の読みにあるか。
+
+    前の語の終わりと同じ母音で始まる語は、文の読みでは頭が長音になる(これはあり方 → コレワーリカタ)。
+    """
+    return read in got or (read[:1] in tuple("アイウエオ") and "ー" + read[1:] in got)
+
+
 def missed_nouns(text: str, heard: str) -> list[str]:
     """聞き取り結果に読みが出てこない漢字の名詞(3拍以上)。pyopenjtalk が要る。
 
@@ -176,7 +184,7 @@ def missed_nouns(text: str, heard: str) -> list[str]:
         read = normalize_reading(n["pron"].replace("’", ""))
         noun = n["pos"] == "名詞" and n["pos_group1"] not in ("数", "接尾")
         kanji = re.search("[\u4e00-\u9fff]", n["string"])
-        if noun and kanji and len(read) >= 3 and read not in got:
+        if noun and kanji and len(read) >= 3 and not _was_heard(read, got):
             out.append(n["string"])
     return out
 
@@ -198,7 +206,7 @@ def kana_for_missed(text: str, heard: str) -> str:
         and n["pos"] in ("名詞", "動詞", "形容詞")
         and n["pos_group1"] != "数"
         and (n["pos"] == "名詞" or len(n["read"]) > 2)  # 「言い」などは長音の扱いで食い違う
-        and normalize_reading(n["pron"].replace("’", "")) not in got
+        and not _was_heard(normalize_reading(n["pron"].replace("’", "")), got)
         for n, k in zip(words, kanji, strict=True)
     ]
     out = []

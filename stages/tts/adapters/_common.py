@@ -27,7 +27,7 @@ from dub_core.stagelib.jatext import (
     rare_kanji_to_kana,
     split_sentences,
 )
-from dub_core.stagelib.pitch import median_pitch, octaves, part_drift, pitch_track
+from dub_core.stagelib.pitch import held_vowel, median_pitch, octaves, part_drift, pitch_track
 from dub_core.stagelib.tempo import medians, moras, rate, tempo
 
 COMMON_DEFAULTS = {
@@ -49,6 +49,8 @@ COMMON_DEFAULTS = {
     # 文を3つに分け、どこかが手本の高さからこれ(オクターブ)より外れたら作り直して、良い方を選ぶ。
     # 文全体は普通でも、出だしだけ甲高い文があるため。0 なら見ない
     "pitch_part_limit": 0.6,
+    # 文の終わりの母音がこの秒数より長く伸びたら(「されまーす」)作り直して、良い方を選ぶ。0 なら見ない
+    "held_vowel_limit": 0.36,
     # 話者の名前か記号(S1 など)→ 声の指定。書いていない話者は、元の音声から選んだ手本を使う。
     #   preset: 同梱の声の名前(stages/tts/voices/)
     #   ref: 手本にする音声ファイル(5〜20 秒)、text: その書き起こし
@@ -66,11 +68,21 @@ COMMON_DEFAULTS = {
 }
 VOICE_KEYS = {"preset", "ref", "text", "design", "style"}
 # 音声そのものは変えない設定。文ごとの使い回しの判定には含めない
-NOT_IN_KEY = {"voices", "default_voice", "min_ref_sec", "rate_retry", "rate_band", "chain"}
+NOT_IN_KEY = {
+    "voices",
+    "default_voice",
+    "min_ref_sec",
+    "rate_retry",
+    "rate_band",
+    "chain",
+    "held_vowel_limit",
+}
 VOICES_DIR = Path(__file__).resolve().parent.parent / "voices"
 HIGH_SPEAKER, HIGH_PRESET = 158, 200  # これ以上の高さ(Hz)を、高い声の話者 / 高い声の手本とみなす
 MISSED = 0.051  # 読み違えた語があるときに足す。目標(cer_target)を必ず超えるようにする
-PITCH_LIMIT = 0.3  # 手本との高さの隔たり(オクターブ)。これを超えたら、声が崩れたとみなす
+PITCH_LIMIT = 0.3  # 普段の声との高さの隔たり(オクターブ)。これを超えたら、声が崩れたとみなす
+USUAL_COUNT = 5  # 普段の声の高さを、手本ではなく読み上げた文から決めるのに要る文の数
+USUAL_RANGE = 0.25  # 普段の声の高さを、手本から離してよい幅(オクターブ)
 
 
 # 声の説明から作る手本に読ませる文
@@ -166,6 +178,11 @@ def assign_presets(
 class TtsAdapter(Adapter):
     readings: dict[str, str] = {}  # run で、訳と一緒に読み込む
     STYLE = False  # 話し方の指示を文で受け取れるか
+
+    def __init__(self, params: dict):
+        super().__init__(params)
+        self.pitch: dict[Path, float | None] = {}  # 手本 → 手本の高さ
+        self.spoken_pitch: dict[Path, list[float]] = {}  # 手本 → 合格した文の高さ
 
     def fetch(self, log) -> None:
         from faster_whisper import download_model
@@ -329,7 +346,6 @@ class TtsAdapter(Adapter):
         clones = {k: refs[k] for k, std in self.standard.items() if refs[k] is not std}
         if clones:
             refs |= self.clone_refs(clones)
-        self.pitch: dict[Path, float | None] = {}
         self.name = name = self.load(ctx)
         for spk, v in voices.items():
             if v.get("preset") or v.get("ref") or v.get("design"):
@@ -374,6 +390,7 @@ class TtsAdapter(Adapter):
                 seg = self._make(job, rel, judge)
                 cache[rel] = {"key": key, "segment": seg.model_dump()}
                 self._save_cache(cache)
+            self._note_pitch(job, seg)
             out.append(seg)
             if head is None and seg.status == "ok":
                 head = seg
@@ -495,6 +512,25 @@ class TtsAdapter(Adapter):
             seg.status = "fallback"
         return seg
 
+    def _note_pitch(self, job: Job, seg: TtsSegment) -> None:
+        if seg.status == "failed" or seg.duration <= 1.5:
+            return
+        x, sr = sf.read(self.ctx.path(seg.path), dtype="float32", always_2d=True)
+        if p := median_pitch(x.mean(1), sr):
+            self.spoken_pitch.setdefault(self.ctx.path(job.ref.path), []).append(p)
+
+    def _usual_pitch(self, ref_path: Path) -> float | None:
+        """話者の普段の声の高さ。
+
+        手本を複製した声は、手本より 0.1〜0.2 オクターブ高く落ち着くことがある。手本と比べると
+        普通の文まで外れて見えるので、何文か読んだ後は、読んだ文の中央値と比べる。
+        声がだんだん別人になるのを見逃さないよう、手本から離れすぎないようにする。
+        """
+        ref, said = self.pitch[ref_path], self.spoken_pitch.get(ref_path, [])
+        if not ref or len(said) < USUAL_COUNT:
+            return ref
+        return float(np.clip(np.median(said), ref * 2**-USUAL_RANGE, ref * 2**USUAL_RANGE))
+
     def _say(self, job: Job, text: str, ref_path: Path, seed: int, size: int, attempt: int = 0):
         """1回読ませる。ごく短い文は1回おきに前置きを付けて読ませ、切り出す。切れなければそのまま読む。"""
         carrier = self.p["carrier"]
@@ -512,6 +548,7 @@ class TtsAdapter(Adapter):
         if ref_path not in self.pitch:
             x, sr = sf.read(ref_path, dtype="float32", always_2d=True)
             self.pitch[ref_path] = median_pitch(x.mean(1), sr)
+        usual_pitch = self._usual_pitch(ref_path)
         best: TtsSegment | None = None
         score = float("inf")
         size = moras(job.text)
@@ -537,18 +574,21 @@ class TtsAdapter(Adapter):
             if len(x) / sr > 0.8 + 0.25 * size:
                 c += 0.5  # 文の長さに対して長すぎる。息やうなり声が付いている
                 why.append("長すぎる")
-            # 声の高さが手本から大きく外れたら、別人の声に聞こえる。短い文は測り違えるので見ない
+            # 声の高さが普段から大きく外れたら、別人の声に聞こえる。短い文は測り違えるので見ない
             f0 = pitch_track(x, sr) if len(x) > 1.5 * sr else np.zeros(0)
-            drift = octaves(float(np.median(f0)), self.pitch[ref_path]) if len(f0) >= 5 else 0.0
+            drift = octaves(float(np.median(f0)), usual_pitch) if len(f0) >= 5 else 0.0
             if drift > PITCH_LIMIT:
                 c += min(drift, 1.0) / 2
                 why.append(f"声の高さのずれ {drift:.2f} オクターブ")
             # 1語だけの読み違いと、出だしなど一部だけ高さが外れた文は、合否は変えずに作り直す。
             # 同じくらいなら、それの無い方を選ぶ
             s = c + (MISSED if missed_nouns(said, got) else 0.0)
-            part = part_drift(f0, self.pitch[ref_path])
+            part = part_drift(f0, usual_pitch)
             if self.p["pitch_part_limit"] and part > self.p["pitch_part_limit"]:
                 s += min(part, 1.0) / 2
+            held = held_vowel(x, sr) if self.p["held_vowel_limit"] else 0.0
+            if held > self.p["held_vowel_limit"]:
+                s += min(held, 1.0) / 2
             if s < score:
                 score, reason = s, "、".join(why)
                 replace_durably(tmp, dst)

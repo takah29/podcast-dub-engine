@@ -21,7 +21,7 @@ from adapters._common import (
     load_presets,
 )
 from dub_core.schemas import Ref
-from dub_core.stagelib.pitch import median_pitch, octaves, part_drift, pitch_track
+from dub_core.stagelib.pitch import held_vowel, median_pitch, octaves, part_drift, pitch_track
 
 NAMES = {"S1": "Alex Host", "S2": ""}
 
@@ -198,7 +198,7 @@ def fallback_case(tmp_path, ref):
     a = make(OnlyBundledWorks, tmp_path, {})
     (tmp_path / "tts").mkdir(exist_ok=True)
     a.ctx.path = lambda *p: tmp_path.joinpath(*p)
-    a.pitch, refs = {}, {"S1": ref}
+    refs = {"S1": ref}
     a.standard = a._standard(refs, {}, {"S1": 1})
     judge = SimpleNamespace(
         hear=lambda x, sr: "こんにちは、皆さん。" if a.good else "まったく違う文"
@@ -284,3 +284,32 @@ def test_part_drift_finds_a_shrill_start():
     assert part_drift(shrill, 130) > 0.7
     assert octaves(float(np.median(shrill)), 130) < 0.3  # 文全体の中央値では見つからない
     assert part_drift(steady[:5], 130) == 0.0 and part_drift(steady, None) == 0.0
+
+
+def test_held_vowel_finds_a_stretched_ending():
+    sr = 16000
+
+    def tone(hz, sec, to=1.0):
+        n = int(sr * sec)
+        x = np.sin(2 * np.pi * hz * np.arange(n) / sr) * np.linspace(1, to, n)
+        return x.astype(np.float32)
+
+    # 音の移り変わりの代わりに、高さの違う短い声を並べる
+    speech = np.concatenate([tone(hz, 0.12) for hz in (120, 150, 125, 160, 130, 110) * 2])
+    assert held_vowel(np.r_[speech, tone(150, 0.5)], sr) > 0.36
+    assert held_vowel(speech, sr) < 0.3
+    assert held_vowel(np.r_[speech, tone(150, 0.5, to=0.05)], sr) < 0.36  # 消えていく語尾
+    assert held_vowel(np.r_[tone(150, 0.6), speech], sr) < 0.3  # 終わりでなければ見ない
+    assert held_vowel(np.zeros(100, dtype=np.float32), sr) == 0.0
+
+
+def test_usual_pitch_follows_the_spoken_sentences(tmp_path):
+    a, ref = make(Fake, tmp_path, {}), tmp_path / "r.wav"
+    a.pitch[ref] = 100.0
+    assert a._usual_pitch(ref) == 100.0
+    a.spoken_pitch[ref] = [115.0] * 4
+    assert a._usual_pitch(ref) == 100.0  # 文が少ないうちは手本と比べる
+    a.spoken_pitch[ref] = [115.0] * 5
+    assert a._usual_pitch(ref) == 115.0
+    a.spoken_pitch[ref] = [200.0] * 5  # 手本から離れすぎない
+    assert octaves(a._usual_pitch(ref), 100.0) == pytest.approx(0.25)

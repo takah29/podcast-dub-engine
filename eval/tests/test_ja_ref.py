@@ -9,6 +9,7 @@ import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "stages" / "tts"))
 from adapters import _ja_ref
+from adapters._common import COMMON_DEFAULTS, TtsAdapter
 from dub_core.schemas import Ref
 
 
@@ -38,3 +39,31 @@ def test_japanese_refs_are_reused_and_fall_back(tmp_path, monkeypatch):
     # 元の手本が変われば、別の手本を作る
     sf.write(tmp_path / "refs/S1.wav", np.full(16000, 0.3), 16000)
     assert _ja_ref.japanese_refs(ctx, refs)["S1"].path != out["S1"].path
+
+
+def test_maker_reads_every_sentence(tmp_path, monkeypatch):
+    """手本を作る処理は、run を通らずに、共通の読み上げと検査を使う。"""
+    sr = 16000
+    voice = (0.3 * np.sin(2 * np.pi * 120 * np.arange(sr * 3) / sr)).astype(np.float32)
+
+    class Maker(TtsAdapter):
+        DEFAULTS = COMMON_DEFAULTS
+
+        def load(self, ctx):
+            return "fake"
+
+        def synthesize(self, job, ref_wav, seed):
+            said.append(job.text)
+            return voice, sr
+
+    said: list[str] = []
+    judge = SimpleNamespace(hear=lambda x, sr: said[-1])
+    monkeypatch.setitem(sys.modules, "adapters.voxcpm2", SimpleNamespace(AdapterImpl=Maker))
+    monkeypatch.setattr(_ja_ref, "Judge", lambda model: judge)
+    sf.write(tmp_path / "s1.wav", voice, sr)
+    ctx = SimpleNamespace(path=lambda *p: tmp_path.joinpath(*p), log=lambda m: None)
+    ref = Ref(speaker="S1", path="s1.wav", duration=3.0)
+    job = {"ref": ref.model_dump(), "dst": "refs_ja/S1.wav"}
+    _ja_ref.AdapterImpl({"jobs": [job]}).run(ctx)
+    assert set(said) == set(_ja_ref.TEXTS)
+    assert sf.info(tmp_path / "refs_ja/S1.wav").duration > 9

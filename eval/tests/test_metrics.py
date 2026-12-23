@@ -158,6 +158,13 @@ def test_missed_nouns():
     text = "彼らの仕事を奪うなんて、不公平ですからね。"
     assert missed_nouns(text, "彼らの仕事を奪うなんて公平ですからね。") == ["不公平"]
     assert missed_nouns(text, "彼らの仕事をうばうなんて不公平ですからね") == []
+    # 前の語の終わりと同じ母音で始まる語は、文の読みでは頭が長音にまとまる
+    for same in (
+        "生態学についても同じです。",
+        "これが標準的なあり方でした。",
+        "配分の多くが失われた。",
+    ):
+        assert missed_nouns(same, same) == []
 
 
 def test_kanji_words_join_unknown_compounds():
