@@ -20,8 +20,8 @@ class Clip:
 @dataclass(frozen=True)
 class Gaps:
     speaker_change: float = 0.30
-    same_speaker: float = 0.15
-    sentence: float = 0.15
+    same_speaker: float = 0.35
+    sentence: float = 0.35
 
 
 @dataclass(frozen=True)
@@ -75,6 +75,8 @@ def layout(
             gap = gap_between(a, c, gaps)
             if pauses and a.utt_id != c.utt_id:
                 gap = pauses.get(c.utt_id, gap)
+                if a.speaker == c.speaker:  # 話し続けている所は、文の間より詰めない
+                    gap = max(gap, gaps.sentence)
             start = out[-1].end + gap
         out.append(Placed(c, start))
     return out

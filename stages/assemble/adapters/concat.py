@@ -84,9 +84,11 @@ def remove_ticks(x: np.ndarray, sr: int, level: float = -50.0, loudest: float = 
 class AdapterImpl(Adapter):
     DEFAULTS = {
         "gap_speaker_change": 0.30,
-        "gap_same_speaker": 0.15,
-        "gap_sentence": 0.15,
-        # 発話の間を、元の会話に合わせる(最短と最長の秒数)。null なら、上の一定の間にする
+        "gap_same_speaker": 0.35,
+        # 元の英語の文末の間は、中央値で 0.3〜0.4 秒。0.15 秒では息つく間がなく、単調に聞こえる
+        "gap_sentence": 0.35,
+        # 発話の間を、元の会話に合わせる(最短と最長の秒数)。null なら、上の一定の間にする。
+        # 同じ人が続く所は、gap_sentence より短くしない
         "pause_range": [0.15, 0.9],
         "keep_jingles": False,
         "sample_rate": 44100,

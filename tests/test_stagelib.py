@@ -490,7 +490,16 @@ def test_pauses_follow_the_original():
     assert got == pytest.approx({"b": 0.4, "c": 0.15, "d": 0.9, "e": 0.9})
     clips = [Clip("a", "S1", "1", 1), Clip("a", "S1", "2", 1), Clip("b", "S2", "3", 1)]
     placed = layout(clips, Gaps(), pauses=got)
-    assert [p.start for p in placed] == pytest.approx([0, 1.15, 2.55])
+    assert [p.start for p in placed] == pytest.approx([0, 1.35, 2.75])
+
+
+def test_same_speaker_pause_is_not_shorter_than_the_sentence_gap():
+    clips = [Clip("a", "S1", "a", 1.0), Clip("b", "S1", "b", 1.0), Clip("c", "S2", "c", 1.0)]
+    g = Gaps(sentence=0.35)
+    placed = layout(clips, g, pauses={"b": 0.15, "c": 0.15})
+    assert placed[1].start == pytest.approx(1.35)  # 話し続けている
+    assert placed[2].start == pytest.approx(2.5)  # 話者が替わる所は、元の会話のまま
+    assert layout(clips, g, pauses={"b": 0.8})[1].start == pytest.approx(1.8)
 
 
 def test_idiom_notes():
