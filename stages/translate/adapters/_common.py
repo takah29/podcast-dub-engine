@@ -51,6 +51,8 @@ COMMON_DEFAULTS = {
 }
 
 
+MAX_LOGGED = 2000  # 使えなかった LLM の答えをログに残すときの、1回分の長さの上限(字)
+
 # 広告に入ることを伝えるだけの文。広告を省くと意味をなさないので、LLM の判断によらず省く
 AD_BREAK = re.compile(
     r"\b(?:after|following) (?:the|this|a)(?: (?:short|quick|brief))? break\W*$"
@@ -86,7 +88,12 @@ def merge_briefs(a: dict, b: dict) -> dict:
     return {"speakers": list(speakers.values()), "terms": list(terms.values())}
 
 
+class BadAnswerError(RuntimeError):
+    """聞き直しても、LLM が使える形で答えなかった。"""
+
+
 class TranslateAdapter(Adapter):
+    terms: dict[str, str] = {}  # 用語と、決めた表記
     names: list[str] = []  # 表記をそろえる名前
     people: list[str] = []  # 話者の名前
     workers = 1  # 同時に問い合わせる数
@@ -124,7 +131,7 @@ class TranslateAdapter(Adapter):
 
     def run(self, ctx: StageContext) -> None:
         self.ctx = ctx
-        self.repairs = self.reviewed = 0
+        self.repairs = self.reviewed = self.unpolished = 0
         turns = Turns.load(ctx.path("turns.json")).turns
         todo = [t for t in turns if t.kind == "speech"]
         model = self.start(ctx)
@@ -137,6 +144,7 @@ class TranslateAdapter(Adapter):
             ads = self._cut_ads(todo)
             todo = [t for t in todo if t.text]
             speakers, terms = self._brief(todo)
+            self.terms = terms
             self.people = [s.name for s in speakers]
             self.names = [*self.people, *terms.values()]
             done = self.translate_all(todo, speakers, terms)
@@ -171,6 +179,7 @@ class TranslateAdapter(Adapter):
             },
             "ads": ads,
             "repairs": self.repairs,
+            "unpolished": self.unpolished,
             "review_fixes": self.reviewed,
             "readings": len(readings),
         }
@@ -333,6 +342,28 @@ class TranslateAdapter(Adapter):
         return out
 
     def _translate(self, window, turns, done, brief, drafts) -> None:
+        """window の発話を訳して done に入れる。
+
+        答えの形が合わないままなら、1発話ずつ聞き直す。それでもだめなら、その発話は下訳のまま使う。
+        1か所のために、回の全体を失敗させない。
+        """
+        try:
+            self._ask_window(window, turns, done, brief, drafts)
+        except BadAnswerError as e:
+            if len(window) > 1:
+                self.ctx.log(f"1発話ずつ聞き直します: {window[0].id}〜{window[-1].id}")
+                for t in window:
+                    self._translate([t], turns, done, brief, drafts)
+                return
+            k = window[0].id
+            draft = finish(spoken_form(drafts.get(k, "").strip(), self.terms))
+            if not draft:
+                raise
+            self.ctx.log(f"仕上げができないので、下訳のまま使います: {k} {e}")
+            self.unpolished += 1
+            done[k] = TranslationItem(id=k, ja=unify_names(draft, self.names, self.people))
+
+    def _ask_window(self, window, turns, done, brief, drafts) -> None:
         a = turns.index(window[0])
         before = turns[max(0, a - self.p["context_turns"]) : a]
         after = turns[a + len(window) :][: self.p["lookahead_turns"]]
@@ -665,6 +696,7 @@ class TranslateAdapter(Adapter):
     ) -> dict:
         """形と内容を確かめ、だめなら指摘を添えて聞き直す。steady なら、最初の1回は乱数を使わない。"""
         note, last, before = "", None, None
+        answers: list[str] = []
         for n in range(self.p["retries"] + 1):
             raw = self.ask(system, user + note, schema, seed + n, steady=steady and n == 0)
             try:
@@ -676,6 +708,7 @@ class TranslateAdapter(Adapter):
                 problem = f"JSON として読めません: {e}"
             if not problem:
                 return d
+            answers.append(raw)
             self.repairs += 1
             self.ctx.log(f"聞き直し: {problem}")
             note = f"\n\n前回の出力の問題: {problem}"
@@ -684,4 +717,6 @@ class TranslateAdapter(Adapter):
             if minor and (problem == before or n == self.p["retries"]):
                 return last
             before = problem
-        raise RuntimeError(f"翻訳 LLM の出力を直せませんでした: {problem}")
+        for n, raw in enumerate(answers, 1):  # 後で原因を調べられるように残す
+            self.ctx.log(f"使えなかった答え {n}: {' '.join(raw.split())[:MAX_LOGGED]}")
+        raise BadAnswerError(f"翻訳 LLM の出力を直せませんでした: {problem}")
