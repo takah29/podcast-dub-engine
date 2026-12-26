@@ -248,34 +248,3 @@ def move_speakers(
         return out
 
     return fix(segs), fix(words)
-
-
-_SPONSOR = re.compile(
-    r"\b(?:sponsor\w*|promo code|brought to you by|support comes from)\b", re.IGNORECASE
-)
-
-
-def answers_in_ads(sents: list[tuple[str, str]], cut: set[int]) -> set[int]:
-    """広告とされた文のうち、直前の質問に出演者が答えているもの(広告ではない)。
-
-    寄付の話などは宣伝に見えるが、省くと、聞かれたことに誰も答えないまま話が進んでしまう。
-    sents: (話者, 文)、cut: 広告とされた文の番号。
-    """
-    cast = {who for i, (who, _) in enumerate(sents) if i not in cut}
-    keep: set[int] = set()
-    for a in sorted(cut):
-        if a == 0 or a - 1 in cut:
-            continue
-        b = a
-        while b + 1 in cut:
-            b += 1
-        span = sents[a : b + 1]
-        asker, question = sents[a - 1]
-        if (
-            question.strip().endswith("?")
-            and span[0][0] != asker
-            and all(who in cast for who, _ in span)
-            and not any(_SPONSOR.search(s) for _, s in span)
-        ):
-            keep |= set(range(a, b + 1))
-    return keep

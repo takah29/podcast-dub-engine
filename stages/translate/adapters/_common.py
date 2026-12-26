@@ -12,13 +12,12 @@ from concurrent.futures import ThreadPoolExecutor
 import yaml
 from dub_core.schemas import SpeakerStyle, Translation, TranslationItem, Turn, Turns
 from dub_core.stage_api import Adapter, StageContext
-from dub_core.stagelib.asrfix import fix_names, name_fixes, spell_out_terms
+from dub_core.stagelib.asrfix import fix_names, name_fixes
 from dub_core.stagelib.idioms import idiom_notes
 from dub_core.stagelib.jatext import (
     changes,
     english_left,
     finish,
-    long_kana_title,
     lost_names,
     new_doubling,
     short_term,
@@ -26,7 +25,7 @@ from dub_core.stagelib.jatext import (
     spoken_form,
     unify_names,
 )
-from dub_core.stagelib.turns import answers_in_ads, join_split_ends, settle_fragments
+from dub_core.stagelib.turns import join_split_ends, settle_fragments
 
 from . import _prompts as P
 
@@ -131,8 +130,6 @@ class TranslateAdapter(Adapter):
         try:
             joined = join_split_ends(todo)
             settle_fragments(todo)
-            for t in todo:
-                t.text = spell_out_terms(t.text)
             todo = [t for t in todo if t.text]
             ads = self._cut_ads(todo)
             todo = [t for t in todo if t.text]
@@ -237,7 +234,6 @@ class TranslateAdapter(Adapter):
             i for v in votes for i in {i for a in v for i in range(a["first"], a["last"] + 1)}
         )
         cut = {i for i, c in count.items() if c * 2 > len(votes)}
-        cut -= answers_in_ads([(t.speaker, s) for t, s in sents], cut)
         found = [a for a in max(votes, key=len) if cut & set(range(a["first"], a["last"] + 1))]
         for a in found:
             self.ctx.log(f"広告を省略: {a['what']} ({a['last'] - a['first'] + 1} 文)")
@@ -276,11 +272,7 @@ class TranslateAdapter(Adapter):
         speakers = [got.get(i) or SpeakerStyle(speaker=i) for i in ids]
         for s in speakers:
             s.name = unify_names(s.name, people)
-        new = {
-            t["en"]: t["ja"]
-            for t in d["terms"]
-            if t["en"] and t["ja"] and not long_kana_title(f"『{t['ja']}』")
-        }
+        new = {t["en"]: t["ja"] for t in d["terms"] if t["en"] and t["ja"]}
         heard = {h.strip(): t["en"] for t in d["terms"] for h in t["heard"] if h.strip()}
         fixes = name_fixes(script, [*m.glossary, *new], heard)
         for t in turns:
@@ -376,9 +368,6 @@ class TranslateAdapter(Adapter):
                     return f"{i['id']} の訳が空です"
                 if not i["skip"] and (word := english_left(i["ja"])):
                     return f"{i['id']} に英単語「{word}」が残っています。読みをカタカナで書いてください"
-            for i in d["items"]:
-                if not i["skip"] and long_kana_title(i["ja"]):
-                    return f"{i['id']} の題名が長い英字の音写です。副題は、意味を日本語に訳してください"
             return None
 
         # 乱数を使うと、たまに外れた訳や崩れた字句が出る

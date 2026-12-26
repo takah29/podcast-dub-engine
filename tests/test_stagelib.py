@@ -2,16 +2,14 @@ from itertools import pairwise
 
 import pytest
 from dub_core.schemas import DiarSegment, Span, Turn, Word
-from dub_core.stagelib.asrfix import fix_names, name_fixes, spell_out_terms
+from dub_core.stagelib.asrfix import fix_names, name_fixes
 from dub_core.stagelib.cer import cer, cer_with_wildcards, edit_distance, normalize_reading
 from dub_core.stagelib.chunking import speech_chunks
 from dub_core.stagelib.idioms import idiom_notes
 from dub_core.stagelib.jatext import (
     english_left,
     finish,
-    fix_misread,
     kanji_numbers,
-    long_kana_title,
     lost_names,
     new_doubling,
     short_term,
@@ -26,7 +24,6 @@ from dub_core.stagelib.tempo import medians, tempo
 from dub_core.stagelib.timeline import Clip, Gaps, layout, natural_pauses, utterance_spans
 from dub_core.stagelib.turns import (
     TurnParams,
-    answers_in_ads,
     assign_speakers,
     build_turns,
     join_split_ends,
@@ -197,7 +194,6 @@ def test_kanji_numbers():
     cases = {
         "14パーセント": "十四パーセント",
         "5年、200個": "五年、二百個",
-        "1株79ドル、11株": "ひとかぶ七十九ドル、十一株",
         "3,000ドルと1万5000円": "三千ドルと一万五千円",
         "2026年": "二千二十六年",
         "10000と10005": "一万と一万五",
@@ -260,16 +256,6 @@ def test_first_person_is_neutral():
     )
 
 
-def test_spell_out_terms():
-    assert (
-        spell_out_terms("NAFTA talks during Tramble won, um")
-        == "NAFTA talks during Tramble's first term, um"
-    )
-    assert spell_out_terms("tariffs under Tramble two") == "tariffs under Tramble's second term"
-    for keep in ("after Tramble won in 2016", "under Tramble to cut taxes"):
-        assert spell_out_terms(keep) == keep
-
-
 def test_small_fixes():
     for old, new, want in [
         ("すり替えることには、すべきではない。", "すり替えることは、すべきではない。", 1),
@@ -286,11 +272,6 @@ def test_small_fixes():
 def test_spoken_form_common_words():
     assert spoken_form("YouTubeとChatGPT、ToDo") == "ユーチューブとチャットGPT、トゥードゥー"
     assert spoken_form("\uff33\uff2e\uff2cは\uff13年") == "SNLは3年"
-    assert spoken_form("これほど嬉しいことはないわ!") == "これほど嬉しいことはない!"
-    assert spoken_form("ええ、こわ!") == "ええ、こわ!"
-    org = "エヌピーアール・ドット・オーアールジーまで"
-    for said in ("オー・ジー", "オー・アール", "オー・アール・ジー", "オーアールジー"):
-        assert spoken_form(f"エヌピーアール・ドット・{said}まで") == org
     assert spoken_form("2つのGPUsと14A") == "2つのGPUと14A"
 
 
@@ -316,23 +297,7 @@ def test_short_term():
 
 def test_spell_out():
     assert spell_out("14AとAI、2028年") == "十四エーとエーアイ、二千二十八年"
-    assert spell_out("ハルセン・ブアンCEOは") == "ハルセン・ブアン・シーイーオーは"
     assert spell_out("メタのCEOは") == "メタのシーイーオーは"
-
-
-def test_fix_misread():
-    assert (
-        fix_misread("映画を観たり、観客と初動の興行収入を")
-        == "映画を見たり、観客と初動のこうぎょう収入を"
-    )
-    assert fix_misread("映画観に行って、価値観まで") == "映画見に行って、価値観まで"
-
-
-def test_long_kana_title():
-    title = "アンリライアブル・ボーイフレンド、カオティック・スーパーパワー、プルートクラッツ"
-    assert long_kana_title(f"『{title}』という本")
-    assert not long_kana_title("『マーケットプレイス・テック・バイツ、ウィーク・イン・レビュー』")
-    assert not long_kana_title(f"{title}の各社")  # 会社名などを並べただけ
 
 
 def test_spoken_form_symbols():
@@ -532,22 +497,6 @@ def test_idiom_notes():
         "for good, honest people",
     ):
         assert idiom_notes(plain) == []
-
-
-def test_answers_in_ads():
-    sents = [
-        ("A", "Hooper, what's the better question?"),
-        ("B", "How can I give to NPR?"),
-        ("A", "Consider donating shares."),
-        ("B", "Thanks."),
-        ("A", "Is it worth it?"),
-        ("X", "This message comes from Wise."),
-        ("B", "Yes."),
-    ]
-    assert answers_in_ads(sents, {1, 2, 5}) == {1, 2}
-    assert (
-        answers_in_ads([("A", "Why?"), ("B", "Our sponsor is Wise."), ("B", "So.")], {1}) == set()
-    )
 
 
 def test_subtitles():

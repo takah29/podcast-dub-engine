@@ -21,7 +21,6 @@ from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.carrier import cut_after_carrier
 from dub_core.stagelib.cer import reading_cer
 from dub_core.stagelib.jatext import (
-    fix_misread,
     kana_for_missed,
     missed_nouns,
     rare_kanji_to_kana,
@@ -452,8 +451,8 @@ class TtsAdapter(Adapter):
         write_atomic(self.ctx.path("tts", "_cache.json"), json.dumps(cache, ensure_ascii=False))
 
     def _spoken(self, text: str) -> str:
-        """モデルに渡す文。読み間違えやすい語と数字の書き方を変える。"""
-        text = rare_kanji_to_kana(fix_misread(text))
+        """モデルに渡す文。珍しい漢字はかなにし、必要なら英字と数字も読みにする。"""
+        text = rare_kanji_to_kana(text)
         return spell_out(text) if self.p["spell_out"] else text
 
     def _key(self, name: str, job: Job) -> str:

@@ -36,11 +36,6 @@ def _kanji_int(s: str) -> str:
     return out
 
 
-def _plain_counters(text: str) -> str:
-    """漢数字にすると読み崩れる数え方を、かなにする。"""
-    return re.sub(r"(?<![\d.,])1株", "ひとかぶ", text)
-
-
 def kanji_numbers(text: str) -> str:
     """算用数字を漢数字に直す。算用数字のままだと、TTS が英語や中国語の読みに引きずられる。"""
 
@@ -49,7 +44,6 @@ def kanji_numbers(text: str) -> str:
         return _kanji_int(whole) + ("点" + "".join(_DIGITS[int(c)] for c in frac) if frac else "")
 
     text = re.sub(r"[0-9.,]+", lambda m: unicodedata.normalize("NFKC", m.group()), text)
-    text = _plain_counters(text)
     return re.sub(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?", conv, text)
 
 
@@ -80,39 +74,6 @@ def _rare(c: str) -> bool:
         return False
     b = c.encode("euc_jp", "replace")
     return len(b) < 2 or b[0] >= 0xD0
-
-
-# VoxCPM2 が決まって読み間違え、かなにすると直った語(または減った語)。1語だけの間違いなので、検査は通ってしまう
-_MISREAD = {
-    # かる、かんて。価値観まで、楽観など、熟語の「観」は変えない
-    r"(?:(?<![一-龥])|(?<=映画))観(?=[るてたまなれよろせ]|に[行来い]|られ)": "見",
-    "言語道断": "ごんごどうだん",
-    "下院": "カイン",  # ひらがなだと「かいいん」になる
-    "左派": "サハ",
-    "年次報告": "ねんじ報告",
-    "一堂に会": "一堂にかい",
-    "批評家": "ひひょうか",
-    "並外れ": "なみはずれ",
-    "捨て去": "すてさ",
-    "米ドル": "べいドル",
-    "興行": "こうぎょう",
-    "伏線": "ふくせん",
-    "欠陥": "けっかん",
-    "借入": "かりいれ",
-    "隔週": "かくしゅう",
-    "隔た": "へだた",
-    "省察": "せいさつ",
-    "苦味": "にがみ",
-    "痛手": "いたで",
-    "止ん(?=だり)": "やん",
-}
-
-
-def fix_misread(text: str) -> str:
-    """読み上げモデルが読み間違える語を、かなにする。"""
-    for was, now in _MISREAD.items():
-        text = re.sub(was, now, text)
-    return text
 
 
 def rare_kanji_to_kana(text: str) -> str:
@@ -275,11 +236,6 @@ def unify_names(text: str, names: list[str], people: list[str] | None = None) ->
     return re.sub(_NAME, lambda m: known.get(_sound(m.group()), m.group()), text)
 
 
-def long_kana_title(text: str) -> bool:
-    """『』の中に、意味の取れない長いカタカナ(題名の副題まで音で写したもの)があるか。"""
-    return bool(re.search(r"『[^』]*[ァ-ヶー・、]{36,}", text))
-
-
 # LLM が英字のまま残しやすい語。聞き直すと時間がかかるので、ここで読みにする
 _WORDS = {
     "youtube": "ユーチューブ",
@@ -334,16 +290,9 @@ def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     text = re.sub(r"、(?=[、。!?\uff01\uff1f」』])|(?<=[。!?\uff01\uff1f「『])、", "", text)
     # 「行って」は、いって とも読める。おこなって と読むのが明らかなものは、かなにする
     text = re.sub(r"(?<=を)行(?=っ[てた])|(?<=[がも])行(?=って[いお])", "おこな", text)
-    text = text.replace("ックスィ", "クシ")  # インデックスィング → インデクシング
     # 一人称は「私」にそろえる。話者の性別や人柄を、名前や話題から決めつけない
     text = re.sub(
         r"(?:俺|(?<![下公家従忠])僕)(たち|ら)?", lambda m: "私" + "たち" * bool(m[1]), text
-    )
-    # 話し手の性別を感じさせる語尾(嬉しいことはないわ!)
-    text = re.sub(r"(?<=[いたるだうくすむぶつ])わ(?=[よね]?[。!?\uff01\uff1f」])", "", text)
-    # .org の読み。「オー・ジー」「オー・アール」と、字が抜けやすい
-    text = re.sub(
-        r"ドット・?オー(?:・?アール)?(?:・?ジー)?(?![ァ-ヶー])", "ドット・オーアールジー", text
     )
     text = _WORD.sub(lambda m: _WORDS[m.group().lower()], text)
     # 略語の、複数形や所有格の s は落とす
@@ -372,8 +321,6 @@ def short_term(en: str, ja: str) -> str:
 
 def spell_out(text: str) -> str:
     """英字と算用数字を、すべて読みで書く。英字や数字をうまく読めないモデルに渡すとき。"""
-    # 名前の直後の肩書は、つなげて読まない(ブアンシーイーオー)
-    text = re.sub(r"(?<=・)([ァ-ヶー]{2,})(?=C[EFOT]O(?![A-Za-z]))", r"\1・", text)
     return kanji_numbers(spell_letters(text))
 
 
