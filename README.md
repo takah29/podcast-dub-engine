@@ -113,7 +113,6 @@ stages:
       prefer: clean                 # 手本に、最も雑音の少ない区間を選ぶ(既定は calm: 落ち着いた区間)
       soften_db: 5                  # 手本の高い音を和らげる(既定は 0。声が硬いと感じるとき)
   tts:
-    adapter: voxcpm2
     params:
       default_voice: preset         # 指定のない話者は、同梱の声で読む(既定は clone: 元の声を複製)
       voices:                       # 話者の名前か記号(S1 など)ごとの指定
@@ -184,7 +183,8 @@ stages:
 | `diarize`(話者の見直し) | [TitaNet Large](https://huggingface.co/nvidia/speakerverification_en_titanet_large) | CC BY 4.0 |
 | `translate` | [PLaMo 3 Translate 8B](https://huggingface.co/pfnet/plamo-3-translate-8b-GGUF) | PLaMo Community License |
 | `translate` | [Gemma 4 26B A4B](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF) | Apache 2.0 |
-| `tts` | [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) | Apache 2.0 |
+| `tts` | [Irodori-TTS v5](https://huggingface.co/Aratako/Irodori-TTS-v5-Small) | MIT |
+| `tts`(日本語の手本を作る) | [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) | Apache 2.0 |
 | `tts`(聞き取り直し) | [Whisper large-v3](https://huggingface.co/Systran/faster-whisper-large-v3) | MIT |
 
 各モデルの使用条件に従ってください。

@@ -20,7 +20,7 @@ stages:
       # 全部載るなら何もしない。メインメモリを約 15GB 多く使う
       extra_args: [--moe-cache-fit]
   tts:
-    adapter: voxcpm2
+    adapter: irodori
     params:
       default_voice: clone  # clone: 元の話者の声を複製 / preset: 同梱の日本語の声
   assemble:

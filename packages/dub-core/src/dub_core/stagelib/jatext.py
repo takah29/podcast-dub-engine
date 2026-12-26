@@ -3,50 +3,12 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from difflib import SequenceMatcher
 
 from .cer import edit_distance
 
 # 全角の記号は、半角と見分けがつくように文字コードで書く(\uff01 = 全角の !、\uff1f = 全角の ?)
 _END = "。!?\uff01\uff1f…"
-_DIGITS = "〇一二三四五六七八九"
-
-
-def _kanji_int(s: str) -> str:
-    if len(s) > 16 or (len(s) > 1 and s[0] == "0"):
-        return "".join(_DIGITS[int(c)] for c in s)  # 番号などは1桁ずつ
-    if int(s) == 0:
-        return "零"
-    s = str(int(s))
-    out = ""
-    for g in range((len(s) - 1) // 4, -1, -1):
-        part = s[max(0, len(s) - 4 * (g + 1)) : len(s) - 4 * g]
-        if not int(part):
-            continue
-        four = ""
-        for i, c in enumerate(part):
-            unit = " 十百千"[len(part) - 1 - i].strip()
-            if c == "0":
-                continue
-            # 一千万・一千億は「一」を残し、ほかの千・百・十の前では落とす
-            one = c == "1" and unit and not (unit == "千" and g)
-            four += ("" if one else _DIGITS[int(c)]) + unit
-        out += four + ["", "万", "億", "兆"][g]
-    return out
-
-
-def kanji_numbers(text: str) -> str:
-    """算用数字を漢数字に直す。算用数字のままだと、TTS が英語や中国語の読みに引きずられる。"""
-
-    def conv(m: re.Match) -> str:
-        whole, _, frac = m.group().replace(",", "").partition(".")
-        return _kanji_int(whole) + ("点" + "".join(_DIGITS[int(c)] for c in frac) if frac else "")
-
-    text = re.sub(r"[0-9.,]+", lambda m: unicodedata.normalize("NFKC", m.group()), text)
-    return re.sub(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?", conv, text)
-
-
 _LETTERS = dict(
     zip(
         "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
@@ -317,11 +279,6 @@ def short_term(en: str, ja: str) -> str:
     for run in re.findall(r"(?<![A-Za-z])[A-Z]{2,5}(?![A-Za-z])|(?<=[a-z])[A-Z]{2,5}\b", en):
         ja = re.sub("・?".join(_LETTERS[c] for c in run), run, ja)
     return ja
-
-
-def spell_out(text: str) -> str:
-    """英字と算用数字を、すべて読みで書く。英字や数字をうまく読めないモデルに渡すとき。"""
-    return kanji_numbers(spell_letters(text))
 
 
 def spell_letters(text: str) -> str:

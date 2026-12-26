@@ -1,7 +1,5 @@
 # 候補名 → tts ステージの設定
-voxcpm2: {adapter: voxcpm2}
 # 同梱の合成の声で読む組
-voxcpm2-preset: {adapter: voxcpm2, params: {default_voice: preset}}
 irodori-v5: {adapter: irodori, params: {default_voice: preset, tag: ""}}
 irodori-v5-tag: {adapter: irodori, params: {default_voice: preset}}
 irodori-v5-mf: {adapter: irodori, params: {default_voice: preset, model: Aratako/Irodori-TTS-v5-Small-MF, tag: ""}}

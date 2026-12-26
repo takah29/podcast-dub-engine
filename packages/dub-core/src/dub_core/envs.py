@@ -144,7 +144,11 @@ def adapter_stages() -> dict[str, str]:
     for f in sorted((bundle_root() / "stages").glob("*/adapters/[!_.]*")):
         if f.suffix == ".py" or (f / "__init__.py").is_file():
             out[f.stem] = f.parents[1].name
-    out.pop("text", None)  # `dub translate-text` 専用。1話の変換には使えない
+    for name in (
+        "text",
+        "voxcpm2",
+    ):  # 文章の翻訳専用と、手本を作るだけのもの。1話の変換には選べない
+        out.pop(name, None)
     return out
 
 

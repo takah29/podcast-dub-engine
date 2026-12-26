@@ -9,12 +9,10 @@ from dub_core.stagelib.idioms import idiom_notes
 from dub_core.stagelib.jatext import (
     english_left,
     finish,
-    kanji_numbers,
     lost_names,
     new_doubling,
     short_term,
     small_fixes,
-    spell_out,
     split_sentences,
     spoken_form,
     unify_names,
@@ -190,23 +188,6 @@ def test_laughter_is_dropped():
         assert spoken_form(keep) == keep
 
 
-def test_kanji_numbers():
-    cases = {
-        "14パーセント": "十四パーセント",
-        "5年、200個": "五年、二百個",
-        "3,000ドルと1万5000円": "三千ドルと一万五千円",
-        "2026年": "二千二十六年",
-        "10000と10005": "一万と一万五",
-        "10000000": "一千万",
-        "2.5倍、0.5": "二点五倍、零点五",
-        "007": "〇〇七",
-        "１５人": "十五人",
-        "1111": "千百十一",
-    }
-    for src, want in cases.items():
-        assert kanji_numbers(src) == want
-
-
 def test_unheard_reaction_goes_to_the_next_speaker():
     ws = words([(None, "It is gone. Huh. So it is.")])
     diar = [
@@ -293,11 +274,6 @@ def test_short_term():
         ("Red Cross", "赤十字", "赤十字"),
     ):
         assert short_term(en, ja) == want
-
-
-def test_spell_out():
-    assert spell_out("14AとAI、2028年") == "十四エーとエーアイ、二千二十八年"
-    assert spell_out("メタのCEOは") == "メタのシーイーオーは"
 
 
 def test_spoken_form_symbols():

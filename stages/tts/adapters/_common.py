@@ -24,7 +24,6 @@ from dub_core.stagelib.jatext import (
     kana_for_missed,
     missed_nouns,
     rare_kanji_to_kana,
-    spell_out,
     split_sentences,
 )
 from dub_core.stagelib.pitch import held_vowel, median_pitch, octaves, part_drift, pitch_track
@@ -38,8 +37,6 @@ COMMON_DEFAULTS = {
     "max_retries": 2,
     "short_retries": 6,  # ごく短い文(12 拍以下)の作り直しの上限。発音がぶれやすく、作るのは速い
     "failed_retries": 8,  # 不合格が続くときの作り直しの上限。声が高く跳ねる文などは、数回では直らない
-    # 英字の略語をカタカナに、算用数字を漢数字にしてから読ませる(14A → 十四エー)
-    "spell_out": True,
     "judge": "large-v3",  # 判定用 ASR。全候補の評価で同じものを使い続ける
     "seed": 0,
     "rate_retry": 0.25,  # 話者の普段の速さからこの割合より外れた文は作り直す。0 なら見ない
@@ -451,9 +448,8 @@ class TtsAdapter(Adapter):
         write_atomic(self.ctx.path("tts", "_cache.json"), json.dumps(cache, ensure_ascii=False))
 
     def _spoken(self, text: str) -> str:
-        """モデルに渡す文。珍しい漢字はかなにし、必要なら英字と数字も読みにする。"""
-        text = rare_kanji_to_kana(text)
-        return spell_out(text) if self.p["spell_out"] else text
+        """モデルに渡す文。珍しい漢字を、かなにする。"""
+        return rare_kanji_to_kana(text)
 
     def _key(self, name: str, job: Job) -> str:
         ref = self.ctx.path(job.ref.path).read_bytes() if job.ref.path else b""
