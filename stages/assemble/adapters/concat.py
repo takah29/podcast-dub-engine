@@ -32,55 +32,6 @@ def smooth_edges(x: np.ndarray, sr: int, fade_in: float = 0.008, fade_out: float
     return x
 
 
-def clean_pauses(x: np.ndarray, sr: int, below: float = -25.0) -> np.ndarray:
-    """静かな所に散らばるプチプチ音(1 ミリ秒ほどの突発)を除く。声の出ている所には触らない。"""
-    h = int(sr * 0.005)
-    n = len(x) // h
-    if n < 40:
-        return x
-    e = 10 * np.log10((x[: n * h].reshape(-1, h) ** 2).mean(1) + 1e-18)
-    pad = np.pad(e, 5, mode="edge")  # 突発音そのものは静かな所とみなせるよう、中央値でならす
-    level = np.median(np.lib.stride_tricks.sliding_window_view(pad, 11), axis=1)
-    quiet = level < np.percentile(e, 80) + below
-    # 声の立ち上がりと余韻に掛からないよう、静かな所の端を 10 ミリ秒ずつ狭める
-    inner = np.lib.stride_tricks.sliding_window_view(np.pad(quiet, 2, mode="edge"), 5).all(1)
-    if not inner.any():
-        return x
-    cmd = ["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(sr), "-ac", "1"]
-    cmd += ["-i", "-", "-af", "adeclick=window=55:overlap=75:arorder=8:threshold=1.5:burst=4"]
-    cmd += ["-f", "f32le", "-"]
-    raw = subprocess.run(cmd, input=x.tobytes(), capture_output=True, check=True).stdout
-    y = np.frombuffer(raw, dtype=np.float32)
-    y = np.pad(y, (0, max(0, len(x) - len(y))))[: len(x)]
-    mix = np.interp(np.arange(len(x)), np.arange(n) * h + h / 2, inner).astype(np.float32)
-    return x * (1 - mix) + y * mix
-
-
-def remove_ticks(x: np.ndarray, sr: int, level: float = -50.0, loudest: float = -30.0):
-    """文中の無音にある、孤立した短く小さな雑音を消す。
-
-    前後に 60 ミリ秒以上の静けさがあるものだけを対象にする。「か」「た」などの子音は、
-    直後に母音が続くので残る。
-    """
-    h = int(sr * 0.005)
-    n = len(x) // h
-    if n < 40:
-        return x
-    e = 10 * np.log10((x[: n * h].reshape(-1, h) ** 2).mean(1) + 1e-18)
-    e -= np.percentile(e, 80)
-    edges = np.flatnonzero(np.diff(np.r_[0, (e > level).astype(int), 0])).reshape(-1, 2)
-    gain = np.ones(n, dtype=np.float32)
-    for k in range(1, len(edges) - 1):
-        a, b = edges[k]
-        quiet = min(a - edges[k - 1][1], edges[k + 1][0] - b)
-        if b - a <= 8 and quiet >= 12 and e[a:b].max() < loudest:
-            gain[a - 2 : b + 2] = 0
-    if gain.all():
-        return x
-    smooth = np.interp(np.arange(len(x)), np.arange(n) * h + h / 2, gain)
-    return x * smooth.astype(np.float32)
-
-
 class AdapterImpl(Adapter):
     DEFAULTS = {
         "gap_speaker_change": 0.30,
@@ -109,9 +60,9 @@ class AdapterImpl(Adapter):
 
         def load(s) -> np.ndarray:
             x = self._read(ctx.path(s.path), sr, self.p["speed"])
-            return smooth_edges(remove_ticks(clean_pauses(x, sr), sr), sr)
+            return smooth_edges(x, sr)
 
-        with ThreadPoolExecutor(min(16, os.cpu_count() or 1)) as pool:  # 重い処理は ffmpeg 側
+        with ThreadPoolExecutor(min(16, os.cpu_count() or 1)) as pool:
             audio = dict(zip([s.path for s in segs], pool.map(load, segs), strict=True))
         # 話者ごとの音量差をなくす(文ごとの強弱は残す)
         for spk in {speaker[s.utt_id] for s in segs}:
