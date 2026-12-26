@@ -55,7 +55,7 @@ uv run dub run episode.mp3 --workdir work/ep1 --show-dir shows/my-show --meta me
 
 | オプション | 内容 |
 |---|---|
-| `--show-dir <dir>` | 番組ごとに蓄積するデータの置き場所(既定は `<workdir>/show`)。読み方辞書 `dict.yaml` と、話者ごとの声 `voices.yaml` を読み書きする |
+| `--show-dir <dir>` | 番組ごとに蓄積するデータの置き場所(既定は `<workdir>/show`)。話者ごとの声 `voices.yaml` を読み書きする |
 | `--meta <json>` | 番組の情報(下記) |
 | `--config <yaml>` | 既定の設定 [configs/default.yaml](configs/default.yaml) に重ねる設定 |
 | `--keep-jingles` | 最初の発話より前と、最後の発話より後の元音声を残す |
@@ -152,7 +152,7 @@ stages:
 - 失敗したら、`<workdir>/logs/<stage>.log` を見てください。同じコマンドで再実行すると、終わったステージを飛ばして続きから始めます。
 - 辞書や声の指定を変えたあとは、`--force <stage>` でそのステージから作り直します。入力と設定が同じなら同じ結果になるので、何も変えずに作り直しても訳や声は変わりません。読み上げは文ごとに保存してあり、`--force tts` でも、訳と声が変わっていない文は作り直しません。
 - 声が合わない話者は、`<show-dir>/voices.yaml` で声を指定してから `--force tts` で作り直してください。
-- 人名や用語の表記は、`--meta` の `glossary` か `<show-dir>/dict.yaml` に書くと、翻訳で使われます(変換済みの回は `--force translate`)。
+- 人名や用語の表記は、`--meta` の `glossary` に書くと、翻訳で使われます(変換済みの回は `--force translate`)。
 - GPU を使うジョブは常に1本です。別の `dub` が動いていると終了コード 3 で止まります。`--wait` を付けると、終わるまで待ちます(`dub setup` はいつも待ちます)。待っている間は、その旨を表示します。
 
 ## 限界

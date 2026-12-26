@@ -30,7 +30,7 @@ def _similar(a: str, b: str) -> float:
 def name_fixes(text: str, names: list[str], heard: dict[str, str]) -> dict[str, str]:
     """聞き間違えた名前の綴り → 正しい綴り。
 
-    names: 正しい綴り(番組の辞書など)、heard: LLM が挙げた「台本での綴り → 正しい綴り」。
+    names: 正しい綴り(用語の指定など)、heard: LLM が挙げた「台本での綴り → 正しい綴り」。
     """
     heard = {re.sub(r"['’]s$", "", was): now for was, now in heard.items()}
     out = {

@@ -230,7 +230,7 @@ def load_translate():
     return importlib.import_module("tr_adapters._common")
 
 
-def test_dict_yaml_survives_a_failed_write(tmp_path, monkeypatch):
+def test_terms_are_not_kept_for_later_episodes(tmp_path, monkeypatch):
     mod = load_translate()
     base = mod.TranslateAdapter
     cls = type("T", (base,), {k: lambda *a, **k: None for k in base.__abstractmethods__})
@@ -240,15 +240,11 @@ def test_dict_yaml_survives_a_failed_write(tmp_path, monkeypatch):
         "speakers": [{"speaker": "S1", "name": "Mark Hobel"}],
         "terms": [{"en": "Anthropocene", "ja": "人新世", "heard": []}],
     }
-    path = tmp_path / "dict.yaml"
-    path.write_text("# 手で直した\nKenta Saito: 斎藤健太\n", "utf-8")
-    before = path.read_bytes()
+    # 前の版が残した辞書は、読まない
+    (tmp_path / "dict.yaml").write_text("Anthropocene: アントロポセン\n", "utf-8")
     turns = [Turn(id="u1", speaker="S1", start=0, end=1, text="the Anthropocene", words=[])]
-    with monkeypatch.context() as m:
-        half_then_fail(m, "dict.yaml")
-        with pytest.raises(OSError):
-            a._brief(turns)
-    assert path.read_bytes() == before
+    assert a._brief(turns)[1] == {"Anthropocene": "人新世"}
+    assert [p.name for p in tmp_path.iterdir()] == ["dict.yaml"]
 
 
 def test_long_script_is_read_in_parts(tmp_path):

@@ -8,10 +8,8 @@ import re
 from abc import abstractmethod
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import yaml
-from dub_core.fsutil import write_atomic
 from dub_core.schemas import SpeakerStyle, Translation, TranslationItem, Turn, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.asrfix import fix_names, name_fixes, spell_out_terms
@@ -251,16 +249,15 @@ class TranslateAdapter(Adapter):
         m = self.ctx.meta
         lines = [f"{t.speaker}: {t.text}" for t in turns]
         script = "\n".join(lines)
-        path = self.ctx.show_dir / "dict.yaml"
-        saved = self._load_dict(path)
-        # 話者ごとの声は、名前で覚えている。表記が揺れると、同じ人が回によって別の声になる
-        people = list(self._load_dict(self.ctx.show_dir / "voices.yaml"))
+        # 同梱の声で読むときは、話者ごとの声を名前で覚えている。表記が揺れると、同じ人が回によって別の声になる
+        voices = self.ctx.show_dir / "voices.yaml"
+        people = list(yaml.safe_load(voices.read_text("utf-8")) or {}) if voices.exists() else []
         d: dict = {"speakers": [], "terms": []}
         for part in split_script(lines, self.p["script_chars"]):
             # 分けて読ませるときは、前の部分で決めた用語と話者を伝えて、表記をそろえる
-            terms = {**{t["en"]: t["ja"] for t in d["terms"]}, **saved, **m.glossary}
+            terms = {**{t["en"]: t["ja"] for t in d["terms"]}, **m.glossary}
             known = "".join(f"- {k} → {v}\n" for k, v in terms.items())
-            known = f"\n番組の辞書(正しい表記と読み):\n{known}" if known else ""
+            known = f"\n決まっている用語(正しい表記と訳):\n{known}" if known else ""
             if people:
                 known += (
                     f"\nこれまでの回の話者(同じ人なら、必ずこの表記にする): {'、'.join(people)}\n"
@@ -279,29 +276,19 @@ class TranslateAdapter(Adapter):
         speakers = [got.get(i) or SpeakerStyle(speaker=i) for i in ids]
         for s in speakers:
             s.name = unify_names(s.name, people)
-        # 優先順: 呼び出し側の指定 > 番組の辞書(人が直したもの)> 今回 LLM が挙げたもの
         new = {
             t["en"]: t["ja"]
             for t in d["terms"]
             if t["en"] and t["ja"] and not long_kana_title(f"『{t['ja']}』")
         }
         heard = {h.strip(): t["en"] for t in d["terms"] for h in t["heard"] if h.strip()}
-        fixes = name_fixes(script, [*saved, *m.glossary, *new], heard)
+        fixes = name_fixes(script, [*m.glossary, *new], heard)
         for t in turns:
             t.text = fix_names(t.text, fixes)
         for was, now in fixes.items():
             self.ctx.log(f"名前の綴りを修正: {was} → {now}")
-        added = {k: v for k, v in new.items() if k not in saved}
-        if added:
-            text = yaml.safe_dump({**saved, **added}, allow_unicode=True, sort_keys=False)
-            write_atomic(path, "# 読み方辞書(英語: 読み)。手で直した内容は上書きしない\n" + text)
-        terms = {**new, **saved, **m.glossary}
-        return speakers, {en: short_term(en, ja) for en, ja in terms.items()}
-
-    @staticmethod
-    def _load_dict(path: Path) -> dict[str, str]:
-        d = yaml.safe_load(path.read_text("utf-8")) if path.exists() else None
-        return {str(k): str(v) for k, v in (d or {}).items()}
+        # 用語は回ごとに決め直す。覚えておくと、一度の間違いがその後の回すべてに残る
+        return speakers, {**{en: short_term(en, ja) for en, ja in new.items()}, **m.glossary}
 
     def _brief_text(self, speakers: list[SpeakerStyle], terms: dict[str, str]) -> str:
         m = self.ctx.meta
