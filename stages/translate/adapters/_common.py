@@ -288,7 +288,10 @@ class TranslateAdapter(Adapter):
         for was, now in fixes.items():
             self.ctx.log(f"名前の綴りを修正: {was} → {now}")
         # 用語は回ごとに決め直す。覚えておくと、一度の間違いがその後の回すべてに残る
-        return speakers, {**{en: short_term(en, ja) for en, ja in new.items()}, **m.glossary}
+        terms = {en: short_term(en, ja) for en, ja in new.items()}
+        # 英語のままの訳(AlphaGo)は渡さない。訳文に英単語を残さない決まりと、食い違う
+        terms = {en: ja for en, ja in terms.items() if not english_left(ja)}
+        return speakers, {**terms, **m.glossary}
 
     def _brief_text(self, speakers: list[SpeakerStyle], terms: dict[str, str]) -> str:
         m = self.ctx.meta
