@@ -7,20 +7,18 @@ VoxCPM2 は別の環境にあるので、`japanese_refs` が、このファイ�
 
 import hashlib
 import io
-import subprocess
-import tempfile
+import shutil
 from pathlib import Path
 
-import dub_core
 import numpy as np
 import soundfile as sf
-from dub_core.envs import clean_environ, resolve_env, stage_dir
+from dub_core.envs import resolve_env
 from dub_core.fsutil import write_atomic
 from dub_core.schemas import Ref
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.pitch import median_pitch, octaves
 
-from ._common import Job, Judge
+from ._common import Job, spawn
 
 MAKER = "voxcpm2"
 # 話の内容によらない、会話らしい文。合わせて 20 秒ほどになる
@@ -52,7 +50,7 @@ def japanese_refs(ctx: StageContext, refs: dict[str, Ref]) -> dict[str, Ref]:
     if todo:
         ctx.log(f"日本語の手本を作ります({len(todo)} 人)")
         jobs = [{"ref": r.model_dump(), "dst": dst[k]} for k, r in todo.items()]
-        _spawn(ctx, {"jobs": jobs})
+        spawn(ctx, resolve_env("tts", MAKER), Path(__file__).stem, {"jobs": jobs})
     out = {}
     for k, r in refs.items():
         path = ctx.path(dst[k])
@@ -66,16 +64,6 @@ def japanese_refs(ctx: StageContext, refs: dict[str, Ref]) -> dict[str, Ref]:
     return out
 
 
-def _spawn(ctx: StageContext, params: dict) -> None:
-    req = ctx.req.model_copy(update={"adapter": Path(__file__).stem, "params": params})
-    boot = Path(dub_core.__file__).with_name("_stage_boot.py")
-    with tempfile.TemporaryDirectory(prefix="dub-") as tmp:
-        req.save(Path(tmp) / "request.json")
-        cmd = [str(resolve_env("tts", MAKER).python), str(boot), "--stage-dir"]
-        cmd += [str(stage_dir("tts")), "--request", f"{tmp}/request.json"]
-        subprocess.run([*cmd, "--result", f"{tmp}/result.json"], env=clean_environ(), check=True)
-
-
 class AdapterImpl(Adapter):
     """VoxCPM2 の環境で動き、手本を作る。本文と同じ検査に加えて、声の高さも見る。"""
 
@@ -84,24 +72,25 @@ class AdapterImpl(Adapter):
     def run(self, ctx: StageContext) -> None:
         from .voxcpm2 import AdapterImpl as Maker
 
-        ctx.path("tts").mkdir(exist_ok=True)
         tts = Maker({})
+        tts.out_dir = "refs_ja/_work"  # 本文の音声と混ぜない
         tts.ctx, tts.standard = ctx, {}
-        tts.load(ctx)
-        judge = Judge(tts.p["judge"])
-        for j in self.p["jobs"]:
-            ref, clips = Ref.model_validate(j["ref"]), []
-            own = tts._ref_pitch(ref)
-            tts.voice_fault = lambda job, x, sr, own=own: off_pitch(job, x, sr, own)
-            for i, text in enumerate(TEXTS):
-                rel = f"tts/_ref_{ref.speaker}_{i}.wav"
-                seg = tts._make(Job(f"ref_{ref.speaker}", i, text, ref, ""), rel, judge)
-                if seg.status == "ok":
-                    x, sr = sf.read(ctx.path(rel), dtype="float32")
+        tts.name = tts.load(ctx)
+        refs = [Ref.model_validate(j["ref"]) for j in self.p["jobs"]]
+        own = {r.speaker: tts._ref_pitch(r) for r in refs}
+        tts.voice_fault = lambda job, x, sr: off_pitch(job, x, sr, own[job.ref.speaker])
+        jobs = [Job(f"_ref_{r.speaker}", i, t, r) for r in refs for i, t in enumerate(TEXTS)]
+        rels = [f"{tts.out_dir}/{j.utt_id}_{j.index}.wav" for j in jobs]
+        segs = tts.read(jobs, rels)
+        for j, ref in zip(self.p["jobs"], refs, strict=True):
+            clips = []
+            for seg in segs:
+                if seg.utt_id == f"_ref_{ref.speaker}" and seg.status == "ok":
+                    x, sr = sf.read(ctx.path(seg.path), dtype="float32")
                     clips += [x, np.zeros(int(GAP * sr), dtype=np.float32)]
-                ctx.path(rel).unlink()
             if clips:
                 buf = io.BytesIO()
                 sf.write(buf, np.concatenate(clips[:-1]), sr, format="WAV")
                 ctx.path(j["dst"]).parent.mkdir(exist_ok=True)
                 write_atomic(ctx.path(j["dst"]), buf.getvalue())
+        shutil.rmtree(ctx.path(tts.out_dir))

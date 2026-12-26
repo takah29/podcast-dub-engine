@@ -62,12 +62,14 @@ class AdapterImpl(TtsAdapter):
             raise ValueError(f"{self.p['model']} は、声の説明 (design) に対応していません")
         return self._generate(text=DESIGN_TEXT, voice_caption=description, seed=self.p["seed"])
 
-    def synthesize(self, job: Job, ref_wav: Path, seed: int) -> tuple[np.ndarray, int]:
+    def synthesize(
+        self, job: Job, ref_wav: Path, seed: int, prev: tuple[str, str] | None = None
+    ) -> tuple[np.ndarray, int]:
         kw = {}
-        if job.prev:
+        if prev:
             kw = {
-                "continuation_wav": str(self.ctx.path(job.prev[0])),
-                "original_text": self.p["tag"] + job.prev[1],
+                "continuation_wav": str(self.ctx.path(prev[0])),
+                "original_text": self.p["tag"] + prev[1],
             }
         style = job.style or self.p["style"]
         if not style and job.ref.path in self.ja_refs:

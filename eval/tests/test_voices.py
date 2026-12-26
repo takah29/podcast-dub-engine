@@ -12,6 +12,7 @@ import pytest
 import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "stages" / "tts"))
+from adapters import _common
 from adapters._common import (
     COMMON_DEFAULTS,
     VOICES_DIR,
@@ -33,7 +34,7 @@ class Fake(TtsAdapter):
     def load(self, ctx):
         return self.name
 
-    def synthesize(self, job, ref_wav, seed):
+    def synthesize(self, job, ref_wav, seed, prev=None):
         raise NotImplementedError
 
 
@@ -159,38 +160,40 @@ TONE = 0.3 * np.sign(np.sin(2 * np.pi * 120 * np.arange(48000 * 2) / 48000)).ast
 class OnlyBundledWorks(Fake):
     """同梱の声を手本にしたときだけ、正しく読めるモデル。"""
 
-    def synthesize(self, job, ref_wav, seed):
+    def synthesize(self, job, ref_wav, seed, prev=None):
         self.good = Path(ref_wav).suffix == ".flac"
         return TONE, 48000
 
 
-def fallback_case(tmp_path, ref):
+def fallback_case(tmp_path, monkeypatch, ref):
     a = make(OnlyBundledWorks, tmp_path, {})
     (tmp_path / "tts").mkdir(exist_ok=True)
     a.ctx.path = lambda *p: tmp_path.joinpath(*p)
     refs = {"S1": ref}
     a.standard = a._standard(refs, {}, {"S1": 1})
-    judge = SimpleNamespace(
-        hear=lambda x, sr: "こんにちは、皆さん。" if a.good else "まったく違う文"
+    a.name = "fake"
+    monkeypatch.setattr(_common, "free_gpu_memory", lambda: None)
+    monkeypatch.setattr(
+        _common, "hear", lambda *_: ["こんにちは、皆さん。" if a.good else "まったく違う文"]
     )
     job = Job("u0001", 0, "こんにちは、皆さん。", ref)
-    return a, judge, job
+    return a, job
 
 
-def test_failed_sentence_keeps_the_speakers_voice(tmp_path):
+def test_failed_sentence_keeps_the_speakers_voice(tmp_path, monkeypatch):
     sf.write(tmp_path / "s1.wav", TONE, 48000)
-    a, judge, job = fallback_case(tmp_path, Ref(speaker="S1", path="s1.wav", duration=9))
+    a, job = fallback_case(tmp_path, monkeypatch, Ref(speaker="S1", path="s1.wav", duration=9))
     logs: list[str] = []
     a.ctx.log = logs.append
-    seg = a._make(job, "tts/u0001_00.wav", judge)
+    seg = a.read([job], ["tts/u0001_00.wav"])[0]
     assert (seg.status, seg.heard) == ("failed", "まったく違う文")
     assert (tmp_path / seg.path).exists()
     assert "読みの違い" in logs[-1]
 
 
-def test_speaker_without_reference_uses_standard_voice(tmp_path):
-    a, judge, job = fallback_case(tmp_path, Ref(speaker="S1", origin="none"))
-    seg = a._make(replace(job, ref=a.standard["S1"]), "tts/u0001_00.wav", judge)
+def test_speaker_without_reference_uses_standard_voice(tmp_path, monkeypatch):
+    a, job = fallback_case(tmp_path, monkeypatch, Ref(speaker="S1", origin="none"))
+    seg = a.read([replace(job, ref=a.standard["S1"])], ["tts/u0001_00.wav"])[0]
     assert seg.status == "fallback"
 
 

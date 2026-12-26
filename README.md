@@ -172,7 +172,7 @@ stages:
 | `diarize` | 話者を分け、声の特徴で取り違えや、1人にまとめられた別人を直して、発話にまとめる。発言の途中の短い相づちは除いて前後をつなぐ |
 | `refs` | 話者ごとに、声の手本にする 8〜15 秒の区間を選ぶ |
 | `translate` | 広告を除き、話者の人物像と用語を決めてから、翻訳専用モデルの下訳を LLM が話し言葉に整える。最後に原文と突き合わせて意味のずれを直し、日本語の字句を校正する |
-| `tts` | 文ごとに読み上げ、聞き取り直して読みや数字が合わなければ作り直す |
+| `tts` | 全文を読み上げてから、まとめて聞き取り直し、読みの合わない文だけを読み直す(最大3回) |
 | `assemble` | 元の会話に合わせた間を空けて並べ、音量を揃えて mp3 にする。字幕と対訳も書き出す |
 
 既定のモデルは次のとおりです。
@@ -186,7 +186,7 @@ stages:
 | `translate` | [Gemma 4 26B A4B](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF) | Apache 2.0 |
 | `tts` | [Irodori-TTS v5](https://huggingface.co/Aratako/Irodori-TTS-v5-Small) | MIT |
 | `tts`(日本語の手本を作る) | [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) | Apache 2.0 |
-| `tts`(聞き取り直し) | [Whisper large-v3](https://huggingface.co/Systran/faster-whisper-large-v3) | MIT |
+| `tts`(聞き取り直し) | `asr` と同じ Cohere Transcribe 2 | Apache 2.0 |
 
 各モデルの使用条件に従ってください。
 

@@ -8,7 +8,7 @@ import numpy as np
 import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "stages" / "tts"))
-from adapters import _ja_ref
+from adapters import _common, _ja_ref
 from adapters._common import COMMON_DEFAULTS, TtsAdapter
 from dub_core.schemas import Ref
 
@@ -22,7 +22,7 @@ def test_japanese_refs_are_reused_and_fall_back(tmp_path, monkeypatch):
     ctx = SimpleNamespace(path=lambda *p: tmp_path.joinpath(*p), log=lambda m: None)
     asked = []
 
-    def spawn(ctx, params):
+    def spawn(ctx, env, adapter, params):
         """S2 の手本は作れなかったことにする。"""
         asked.append([j["ref"]["speaker"] for j in params["jobs"]])
         for j in params["jobs"]:
@@ -30,7 +30,7 @@ def test_japanese_refs_are_reused_and_fall_back(tmp_path, monkeypatch):
                 (tmp_path / "refs_ja").mkdir(exist_ok=True)
                 sf.write(tmp_path / j["dst"], np.full(32000, 0.1), 16000)
 
-    monkeypatch.setattr(_ja_ref, "_spawn", spawn)
+    monkeypatch.setattr(_ja_ref, "spawn", spawn)
     out = _ja_ref.japanese_refs(ctx, refs)
     assert out["S1"].path.startswith("refs_ja/S1_") and out["S1"].duration == 2.0
     assert out["S2"] == refs["S2"]
@@ -52,14 +52,14 @@ def test_maker_reads_every_sentence(tmp_path, monkeypatch):
         def load(self, ctx):
             return "fake"
 
-        def synthesize(self, job, ref_wav, seed):
+        def synthesize(self, job, ref_wav, seed, prev=None):
             said.append(job.text)
             return voice, sr
 
     said: list[str] = []
-    judge = SimpleNamespace(hear=lambda x, sr: said[-1])
+    monkeypatch.setattr(_common, "hear", lambda ctx, model, paths: said[-len(paths) :])
+    monkeypatch.setattr(_common, "free_gpu_memory", lambda: None)
     monkeypatch.setitem(sys.modules, "adapters.voxcpm2", SimpleNamespace(AdapterImpl=Maker))
-    monkeypatch.setattr(_ja_ref, "Judge", lambda model: judge)
     sf.write(tmp_path / "s1.wav", voice, sr)
     ctx = SimpleNamespace(path=lambda *p: tmp_path.joinpath(*p), log=lambda m: None)
     ref = Ref(speaker="S1", path="s1.wav", duration=3.0)
@@ -67,3 +67,4 @@ def test_maker_reads_every_sentence(tmp_path, monkeypatch):
     _ja_ref.AdapterImpl({"jobs": [job]}).run(ctx)
     assert set(said) == set(_ja_ref.TEXTS)
     assert sf.info(tmp_path / "refs_ja/S1.wav").duration > 9
+    assert [p.name for p in (tmp_path / "refs_ja").iterdir()] == ["S1.wav"]

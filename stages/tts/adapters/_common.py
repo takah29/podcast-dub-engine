@@ -1,22 +1,24 @@
-"""TTS adapter の共通部分: 文ごとの生成、往復チェック、再生成、途中からの再開。"""
+"""TTS adapter の共通部分: 文ごとの読み上げ、まとめての検査、読み直し、途中からの再開。"""
 
 from __future__ import annotations
 
-import gc
 import hashlib
 import io
 import json
-import time
+import shutil
+import subprocess
+import tempfile
 from abc import abstractmethod
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
+import dub_core
 import numpy as np
 import soundfile as sf
-import soxr
 import yaml
+from dub_core.envs import StageEnv, clean_environ, resolve_env, stage_dir
 from dub_core.fsutil import replace_durably, write_atomic
-from dub_core.schemas import Qc, Ref, Refs, Translation, TtsSegment, Turns
+from dub_core.schemas import Qc, Ref, Refs, StageResult, Translation, TtsSegment, TtsTry, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.cer import moras, reading_cer
 from dub_core.stagelib.jatext import (
@@ -24,13 +26,15 @@ from dub_core.stagelib.jatext import (
 )
 from dub_core.stagelib.pitch import median_pitch, octaves
 
+from ._gpu import free_gpu_memory, with_memory
+
 COMMON_DEFAULTS = {
     "max_chars": 80,
     "min_chars": 12,
     "cer_threshold": 0.15,
     "cer_target": 0.05,  # これ以下なら、作り直しても良くならないとみなす
     "max_retries": 2,  # 作り直しの上限。4 回目以降で良くなる文は、ほとんど無かった
-    "judge": "large-v3",  # 判定用 ASR。全候補の評価で同じものを使い続ける
+    "judge": "CohereLabs/cohere-transcribe-2.0",  # 読み上げの検査に使う ASR
     "seed": 0,
     # 話者の名前か記号(S1 など)→ 声の指定。書いていない話者は、元の音声から選んだ手本を使う。
     #   preset: 同梱の声の名前(stages/tts/voices/)
@@ -66,8 +70,7 @@ class Job:
     text: str
     ref: Ref
     style: str = ""
-    # 続きとして読ませる、同じ発話の前の文(音声, 文, その文の使い回しの鍵)
-    prev: tuple[str, str, str] | None = None
+    prev: int | None = None  # 続きとして読ませる、同じ発話の前の文の番号
 
 
 def trim_silence(x: np.ndarray, sr: int, pad: float = 0.03) -> np.ndarray:
@@ -91,42 +94,22 @@ def max_seconds(text: str) -> float:
     return 4.0 + len(text) / 2.5
 
 
-def free_gpu_memory() -> None:
-    """PyTorch が次のために取っておいている、使っていない GPU メモリを返させる。"""
-    import torch
-
-    gc.collect()
-    torch.cuda.empty_cache()
-
-
-def with_memory(fn, *args):
-    """GPU のメモリが足りなければ、空けてやり直す。画面表示など、ほかのソフトと分け合っているため。"""
-    for wait in (0, 20, None):
-        try:
-            return fn(*args)
-        except RuntimeError as e:
-            if wait is None or "out of memory" not in str(e):
-                raise
-        # except の中では、失敗した処理のデータがまだ残っている
-        free_gpu_memory()
-        time.sleep(wait)
+def spawn(ctx: StageContext, env: StageEnv, adapter: str, params: dict) -> StageResult:
+    """このステージの adapter を、別の環境のプロセスで動かす。終われば GPU のメモリは空く。"""
+    req = ctx.req.model_copy(update={"adapter": adapter, "params": params})
+    boot = Path(dub_core.__file__).with_name("_stage_boot.py")
+    with tempfile.TemporaryDirectory(prefix="dub-") as tmp:
+        req.save(Path(tmp) / "request.json")
+        cmd = [str(env.python), str(boot), "--stage-dir", str(stage_dir("tts"))]
+        cmd += ["--request", f"{tmp}/request.json", "--result", f"{tmp}/result.json"]
+        subprocess.run(cmd, env=clean_environ(), check=True)
+        return StageResult.load(f"{tmp}/result.json")
 
 
-class Judge:
-    """固定の判定用日本語 ASR。"""
-
-    def __init__(self, model: str):
-        from faster_whisper import WhisperModel
-
-        self.name = f"faster-whisper {model}"
-        self.model = WhisperModel(model, device="cuda", compute_type="int8_float16")
-
-    def hear(self, x: np.ndarray, sr: int) -> str:
-        audio = soxr.resample(x, sr, 16000).astype(np.float32)
-        segs, _ = self.model.transcribe(
-            audio, language="ja", beam_size=5, condition_on_previous_text=False
-        )
-        return "".join(s.text for s in segs).strip()
+def hear(ctx: StageContext, model: str, paths: list[str]) -> list[str]:
+    """読み上げた音声を、英語の聞き取り(asr)と同じ環境とモデルで書き取る。"""
+    env = resolve_env("asr", "cohere")
+    return spawn(ctx, env, "_hear", {"model": model, "paths": paths}).metrics["heard"]
 
 
 def load_presets() -> tuple[str, dict[str, dict]]:
@@ -165,22 +148,25 @@ def assign_presets(
 
 class TtsAdapter(Adapter):
     STYLE = False  # 話し方の指示を文で受け取れるか
+    out_dir = "tts"  # 音声と記録の置き場所
 
     def __init__(self, params: dict):
         super().__init__(params)
 
     def fetch(self, log) -> None:
-        from faster_whisper import download_model
+        from huggingface_hub import snapshot_download
 
-        download_model(self.p["judge"])
+        snapshot_download(self.p["judge"])
 
     @abstractmethod
     def load(self, ctx: StageContext) -> str:
         """モデルを読み込み、モデル名を返す。"""
 
     @abstractmethod
-    def synthesize(self, job: Job, ref_wav: Path, seed: int) -> tuple[np.ndarray, int]:
-        """1文を読み上げる。(モノラル波形, サンプルレート)"""
+    def synthesize(
+        self, job: Job, ref_wav: Path, seed: int, prev: tuple[str, str] | None = None
+    ) -> tuple[np.ndarray, int]:
+        """1文を読み上げる。prev は続きとして読ませる前の文(音声, 文)。(モノラル波形, サンプルレート)"""
 
     def design(self, description: str) -> tuple[np.ndarray, int]:
         """声の説明から手本の音声を作る。対応するモデルだけが実装する。"""
@@ -350,50 +336,22 @@ class TtsAdapter(Adapter):
                 split_sentences(it.ja, self.p["max_chars"], self.p["min_chars"])
             )
         ]
-        ctx.path("tts").mkdir(exist_ok=True)
-        cache = self._load_cache()
-        judge = Judge(self.p["judge"])
-        out: list[TtsSegment] = []
-        head: TtsSegment | None = None  # 今の発話で最初に合格した文
-        for n, job in enumerate(jobs, 1):
-            last = out[-1] if out else None
-            if not last or last.utt_id != job.utt_id:
-                head = None
-            src = head if self.p.get("chain") == "first" else last
-            if self.p.get("chain") and src and src.utt_id == job.utt_id and src.status == "ok":
+        rels = [f"{self.out_dir}/{j.utt_id}_{j.index:02d}.wav" for j in jobs]
+        first = 0
+        for n, job in enumerate(jobs):
+            if n and jobs[n - 1].utt_id != job.utt_id:
+                first = n
+            if self.p.get("chain") and n > first:
                 # 前の文の音声に続けて読ませ、勢いや声の張りを引き継ぐ
-                prev = (src.path, src.text, cache[src.path]["key"])
-                job = jobs[n - 1] = replace(job, prev=prev)
-            rel = f"tts/{job.utt_id}_{job.index:02d}.wav"
-            key = self._key(name, job)
-            hit = cache.get(rel)
-            if hit and hit["key"] == key and ctx.path(rel).exists():
-                seg = TtsSegment.model_validate(hit["segment"])
-            else:
-                # 記録は、wav と一致するものだけを残す。作り直しの途中で止まれば、次もこの文を作り直す
-                if cache.pop(rel, None) is not None:
-                    self._save_cache(cache)
-                seg = self._make(job, rel, judge)
-                cache[rel] = {"key": key, "segment": seg.model_dump()}
-                self._save_cache(cache)
-            out.append(seg)
-            if head is None and seg.status == "ok":
-                head = seg
-            if n % 10 == 0 or n == len(jobs):
-                ctx.log(f"{n}/{len(jobs)} 文")
-        keep = {s.path for s in out} | {"tts/_cache.json"}
-        for f in ctx.path("tts").iterdir():  # 前回の訳で作った、もう使わない音声を消す
-            if f"tts/{f.name}" not in keep:
-                f.unlink()
-        self._save_cache({k: v for k, v in cache.items() if k in keep})
-
-        Qc(model=name, judge=judge.name, threshold=self.p["cer_threshold"], segments=out).save(
+                job.prev = first if self.p["chain"] == "first" else n - 1
+        out = self.read(jobs, rels)
+        Qc(model=name, judge=self.p["judge"], threshold=self.p["cer_threshold"], segments=out).save(
             ctx.path("qc.json")
         )
         bad = [s for s in out if s.status == "failed"]
         for s in bad:
             ctx.log(f"往復チェック不合格 {s.path} CER={s.cer}")
-        ctx.result.models = [name, judge.name]
+        ctx.result.models = [name, self.p["judge"]]
         ctx.result.fallbacks = sum(s.status == "fallback" for s in out)
         ctx.result.metrics = {
             "segments": len(out),
@@ -405,7 +363,7 @@ class TtsAdapter(Adapter):
 
     def _load_cache(self) -> dict:
         """文ごとの記録(鍵と結果)。記録のある文は、wav がその結果と一致している。"""
-        path = self.ctx.path("tts", "_cache.json")
+        path = self.ctx.path(self.out_dir, "_cache.json")
         if not path.exists():
             return {}
         try:
@@ -415,68 +373,157 @@ class TtsAdapter(Adapter):
             return {}
 
     def _save_cache(self, cache: dict) -> None:
-        write_atomic(self.ctx.path("tts", "_cache.json"), json.dumps(cache, ensure_ascii=False))
+        write_atomic(
+            self.ctx.path(self.out_dir, "_cache.json"), json.dumps(cache, ensure_ascii=False)
+        )
 
-    def _key(self, name: str, job: Job) -> str:
-        ref = self.ctx.path(job.ref.path).read_bytes() if job.ref.path else b""
+    def _keys(self, jobs: list[Job]) -> list[str]:
+        """文ごとの使い回しの鍵。前の文の鍵も含むので、前の文が変われば続きの文も読み直す。"""
         p = {k: v for k, v in self.p.items() if k not in NOT_IN_KEY}
         # 記録の項目が変わったら、前の版の記録は使わない
-        fields = sorted(TtsSegment.model_fields)
-        raw = json.dumps([name, job.text, job.ref.text, p, fields], sort_keys=True)
-        raw += job.style
-        if job.prev:
-            # 前の文の音声ではなく鍵を使う。前の文だけ作り直しても、この文は使い回す
-            raw += job.prev[1] + job.prev[2]
-        return hashlib.sha256(raw.encode() + ref).hexdigest()
+        fields = sorted(TtsSegment.model_fields) + sorted(TtsTry.model_fields)
+        out: list[str] = []
+        for job in jobs:
+            ref = self.ctx.path(job.ref.path).read_bytes() if job.ref.path else b""
+            raw = json.dumps([self.name, job.text, job.ref.text, p, fields], sort_keys=True)
+            raw += job.style
+            if job.prev is not None:
+                raw += jobs[job.prev].text + out[job.prev]
+            out.append(hashlib.sha256(raw.encode() + ref).hexdigest())
+        return out
 
-    def _make(self, job: Job, rel: str, judge: Judge) -> TtsSegment:
-        """1文を読み上げ、音声を rel に置く。
+    def read(self, jobs: list[Job], rels: list[str]) -> list[TtsSegment]:
+        """全文を読んでから、まとめて聞き取って検査し、読み違えた文だけを読み直す。
 
+        読み上げと聞き取りのモデルを、同時に GPU に載せないため。モデルは読み込んだ状態で呼ぶ。
         不合格のままでも、いちばん良かったものを使う。同梱の声で読み直すと、急に別人の声になり、
         多少の読み違いより気になるため。
         """
-        seg = self._try(job, rel, judge)
-        # 手本が無くて、最初から最後まで標準音声で読む話者
-        if seg.status == "ok" and job.ref is self.standard.get(job.ref.speaker):
-            seg.status = "fallback"
-        return seg
-
-    def _try(self, job: Job, rel: str, judge: Judge) -> TtsSegment:
-        tmp = self.ctx.path("tts", "_try.wav")
-        ref_path = self.ctx.path(job.ref.path)
-        best: TtsSegment | None = None
-        score = float("inf")
-        size = moras(job.text)
+        self.ctx.path(self.out_dir).mkdir(parents=True, exist_ok=True)
+        cache, keys = self._load_cache(), self._keys(jobs)
+        # 記録は、wav と一致するものだけを残す
+        done: dict[str, dict] = {}
+        for rel, key in zip(rels, keys, strict=True):
+            r = cache.get(rel)
+            if r and r["key"] == key and all(self.ctx.path(p).exists() for p in _files(rel, r)):
+                done[rel] = r
+            else:
+                done[rel] = {"key": key, "tries": [], "segment": None}
+        self._save_cache(done)
+        loaded = True
         for n in range(self.p["max_retries"] + 1):
-            x, sr = with_memory(self.synthesize, job, ref_path, self.p["seed"] + n)
-            x = trim_silence(x, sr)
-            sf.write(tmp, x, sr)
-            heard = with_memory(judge.hear, x, sr)
+            todo = [i for i, rel in enumerate(rels) if not done[rel]["segment"]]
+            read = [i for i in todo if len(done[rels[i]]["tries"]) == n]
+            if read and not loaded:
+                self.load(self.ctx)
+                loaded = True
+            for k, i in enumerate(read, 1):
+                self._read_once(jobs, rels, done, i, n)
+                if k % 10 == 0 or k == len(read):
+                    step = f"読み直し({n}回目) " if n else ""
+                    self.ctx.log(f"{step}{k}/{len(read)} 文")
+            check = [i for i in todo if any(t["heard"] is None for t in done[rels[i]]["tries"])]
+            if check:
+                self.unload()
+                loaded = False
+                self._check(jobs, rels, done, check)
+            for i in todo:
+                self._settle(jobs[i], rels[i], done[rels[i]])
+            self._save_cache(done)
+        keep = {*rels, f"{self.out_dir}/_cache.json"}
+        for f in self.ctx.path(self.out_dir).iterdir():  # 使わなかった音声を消す
+            if f"{self.out_dir}/{f.name}" not in keep:
+                f.unlink()
+        return [TtsSegment.model_validate(done[rel]["segment"]) for rel in rels]
+
+    def unload(self) -> None:
+        self.model = None
+        free_gpu_memory()
+
+    def _read_once(self, jobs: list[Job], rels: list[str], done: dict, i: int, n: int) -> None:
+        job, prev = jobs[i], None
+        if job.prev is not None:
+            before = jobs[job.prev]
+            path = _best(rels[job.prev], done[rels[job.prev]])
+            # まだ検査していない文に続けることがある。息やうなり声の付いたものには続けない
+            if not too_long(before.text, sf.info(self.ctx.path(path)).duration):
+                prev = (path, before.text)
+        ref_path = self.ctx.path(job.ref.path)
+        x, sr = with_memory(self.synthesize, job, ref_path, self.p["seed"] + n, prev)
+        x = trim_silence(x, sr)
+        sf.write(self.ctx.path(_try_path(rels[i], n)), x, sr)
+        done[rels[i]]["tries"].append(TtsTry(duration=len(x) / sr).model_dump())
+        self._save_cache(done)
+
+    def _check(self, jobs: list[Job], rels: list[str], done: dict, check: list[int]) -> None:
+        todo = [
+            (i, n)
+            for i in check
+            for n, t in enumerate(done[rels[i]]["tries"])
+            if t["heard"] is None
+        ]
+        paths = [_try_path(rels[i], n) for i, n in todo]
+        for (i, n), path, heard in zip(
+            todo, paths, hear(self.ctx, self.p["judge"], paths), strict=True
+        ):
+            job, t = jobs[i], done[rels[i]]["tries"][n]
             c = reading_cer(job.text, heard)
             why = [f"読みの違い {c:.0%}"]
-            if len(x) / sr > 0.8 + 0.25 * size:
-                c += 0.5  # 文の長さに対して長すぎる。息やうなり声が付いている
+            if too_long(job.text, t["duration"]):
+                c += 0.5  # 息やうなり声が付いている
                 why.append("長すぎる")
+            x, sr = sf.read(self.ctx.path(path), dtype="float32")
             if fault := self.voice_fault(job, x, sr):
                 c += fault[0]
                 why.append(fault[1])
-            if c < score:
-                score, reason = c, "、".join(why)
-                replace_durably(tmp, self.ctx.path(rel))
-                best = TtsSegment(
-                    utt_id=job.utt_id,
-                    index=job.index,
-                    text=job.text,
-                    path=rel,
-                    duration=len(x) / sr,
-                    cer=c,
-                    heard=heard,
-                )
-            best.attempts = n + 1
-            if score <= self.p["cer_target"]:
-                break
-        tmp.unlink(missing_ok=True)
-        best.status = "ok" if best.cer <= self.p["cer_threshold"] else "failed"
-        if best.status == "failed":
-            self.ctx.log(f"{rel}: {best.attempts} 回作っても不合格({reason})「{best.heard}」")
-        return best
+            t.update(heard=heard, cer=c, why="、".join(why))
+
+    def _settle(self, job: Job, rel: str, r: dict) -> None:
+        """これ以上読み直さない文の、使う音声を決める。"""
+        tries = r["tries"]
+        best = min(range(len(tries)), key=lambda n: tries[n]["cer"])
+        t = tries[best]
+        if t["cer"] > self.p["cer_target"] and len(tries) <= self.p["max_retries"]:
+            return
+        status = "ok" if t["cer"] <= self.p["cer_threshold"] else "failed"
+        if status == "failed":
+            self.ctx.log(f"{rel}: {len(tries)} 回読んでも不合格({t['why']})「{t['heard']}」")
+        elif job.ref is self.standard.get(job.ref.speaker):
+            status = "fallback"  # 手本が無くて、最初から最後まで標準音声で読む話者
+        tmp = self.ctx.path(self.out_dir, "_best.wav")
+        shutil.copyfile(self.ctx.path(_try_path(rel, best)), tmp)
+        replace_durably(tmp, self.ctx.path(rel))
+        r["segment"] = TtsSegment(
+            utt_id=job.utt_id,
+            index=job.index,
+            text=job.text,
+            path=rel,
+            duration=t["duration"],
+            cer=t["cer"],
+            heard=t["heard"],
+            attempts=len(tries),
+            status=status,
+            tries=[TtsTry.model_validate(x) for x in tries],
+        ).model_dump()
+
+
+def too_long(text: str, seconds: float) -> bool:
+    """文の長さに対して、音声が長すぎるか。"""
+    return seconds > 0.8 + 0.25 * moras(text)
+
+
+def _try_path(rel: str, n: int) -> str:
+    return f"{rel.removesuffix('.wav')}.{n}.wav"
+
+
+def _files(rel: str, r: dict) -> list[str]:
+    """記録が指す音声。"""
+    return [rel] if r["segment"] else [_try_path(rel, n) for n in range(len(r["tries"]))]
+
+
+def _best(rel: str, r: dict) -> str:
+    """今のところ一番良い音声。検査がまだなら、最初に読んだもの。"""
+    if r["segment"]:
+        return rel
+    cers = [float("inf") if t["cer"] is None else t["cer"] for t in r["tries"]]
+    return _try_path(rel, cers.index(min(cers)))

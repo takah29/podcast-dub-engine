@@ -173,6 +173,15 @@ class Translation(Doc):
 # ---- 6 tts ---------------------------------------------------------------------------
 
 
+class TtsTry(Part):
+    """1回の読み上げと、その検査の結果。"""
+
+    duration: float
+    heard: str | None = Field(None, description="書き取り。検査がまだなら null")
+    cer: float | None = Field(None, description="読みの違い。長すぎるなどの減点を含む")
+    why: str = ""
+
+
 class TtsSegment(Part):
     """読み上げの単位(文)。音声は `tts/<utt_id>_<index>.wav`。"""
 
@@ -185,6 +194,7 @@ class TtsSegment(Part):
     heard: str = ""
     attempts: int = 1
     status: Literal["ok", "failed", "fallback"] = "ok"
+    tries: list[TtsTry] = Field(default_factory=list, description="読んだ順")
 
 
 class Qc(Doc):

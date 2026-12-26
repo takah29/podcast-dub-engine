@@ -17,6 +17,7 @@ import soundfile as sf
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "stages" / "tts"))
 from adapters import _common as tts
+from adapters import _gpu
 from dub_core.schemas import (
     Meta,
     Qc,
@@ -54,32 +55,48 @@ def tone(sec: float, hz: float = 130.0, gain: float = 0.3) -> np.ndarray:
 
 
 class Said:
-    text = ""
+    events: list[str] = []
+    wrong: dict[tuple[str, int], str] = {}
     calls: list[tuple[str, int]] = []
-    stop_at: tuple[str, int] | None = None
+    prev: dict = {}
+    slow: tuple[str, int] | None = None
+    stop_at: tuple[str, int] | str | None = None
 
 
-class FakeJudge:
-    def __init__(self, model: str):
-        self.name = "fake judge"
-
-    def hear(self, x, sr) -> str:
-        return Said.text
+def fake_hear(ctx, model, paths) -> list[str]:
+    """読ませた文をそのまま返す。wrong にある (文, 読んだ回) だけは、違う文に聞こえたことにする。"""
+    Said.events.append(f"検査 {len(paths)}")
+    if Said.stop_at == "検査":
+        raise Stop
+    items = {i.id: i.ja for i in Translation.load(ctx.path("translation.json")).items}
+    out = []
+    for p in paths:
+        assert ctx.path(p).exists()
+        name, n = Path(p).stem.split(".")
+        utt, index = name.split("_")
+        text = tts.split_sentences(items[utt], 80, 12)[int(index)]
+        out.append(Said.wrong.get((text, int(n)), text))
+    return out
 
 
 class FakeTts(tts.TtsAdapter):
     DEFAULTS = {**tts.COMMON_DEFAULTS, "chain": True}
 
     def load(self, ctx) -> str:
+        Said.events.append("読み込む")
         return "fake tts"
 
-    def synthesize(self, job, ref_wav, seed):
+    def unload(self) -> None:
+        Said.events.append("降ろす")
+
+    def synthesize(self, job, ref_wav, seed, prev=None):
+        Said.prev[job.text, seed] = prev
         Said.calls.append((job.text, seed))
         if Said.stop_at == (job.text, seed):
             raise Stop
-        Said.text = job.text
         size = len(job.text.rstrip("。"))
-        return tone(0.1 * size, gain=0.3 + 0.001 * (seed % 97)), SR
+        slow = 9 if (job.text, seed) == Said.slow else 1
+        return tone(0.1 * size * slow, gain=0.3 + 0.001 * (seed % 97)), SR
 
 
 class Ctx:
@@ -119,10 +136,15 @@ def set_items(wd: Path, items) -> None:
     ).save(wd / "translation.json")
 
 
+def reset() -> None:
+    Said.calls, Said.events, Said.wrong, Said.prev = [], [], {}, {}
+    Said.stop_at = Said.slow = None
+
+
 @pytest.fixture(autouse=True)
 def fake_models(monkeypatch):
-    monkeypatch.setattr(tts, "Judge", FakeJudge)
-    Said.calls, Said.stop_at, Said.text = [], None, ""
+    monkeypatch.setattr(tts, "hear", fake_hear)
+    reset()
 
 
 def run(ctx: Ctx) -> None:
@@ -136,6 +158,9 @@ def records(wd: Path) -> dict:
 def assert_consistent(wd: Path) -> None:
     """記録のある文は、wav がそこにあり、長さが記録と一致する。"""
     for rel, hit in records(wd).items():
+        if not hit["segment"]:
+            assert all((wd / p).exists() for p in tts._files(rel, hit))
+            continue
         f = wd / rel
         assert f.exists(), rel
         info = sf.info(f)
@@ -150,8 +175,8 @@ def wavs(wd: Path) -> dict[str, bytes]:
 def baseline(tmp_path_factory):
     """止めずに最後まで読み上げた結果。"""
     mp = pytest.MonkeyPatch()
-    mp.setattr(tts, "Judge", FakeJudge)
-    Said.calls, Said.stop_at = [], None
+    mp.setattr(tts, "hear", fake_hear)
+    reset()
     ctx = make_workdir(tmp_path_factory.mktemp("baseline"))
     run(ctx)
     mp.undo()
@@ -295,8 +320,8 @@ def test_long_script_is_read_in_parts(tmp_path):
 
 def test_out_of_memory_is_retried(monkeypatch):
     freed: list[int] = []
-    monkeypatch.setattr(tts, "free_gpu_memory", lambda: freed.append(1))
-    monkeypatch.setattr(tts.time, "sleep", lambda s: None)
+    monkeypatch.setattr(_gpu, "free_gpu_memory", lambda: freed.append(1))
+    monkeypatch.setattr(_gpu.time, "sleep", lambda s: None)
     errors = [RuntimeError("CUDA failed with error out of memory")] * 2
 
     def work(x):
@@ -339,3 +364,55 @@ def test_reading_resumes_where_it_stopped(tmp_path, baseline):
     qc, files = baseline
     assert Qc.load(ctx.path("qc.json")).model_dump() == qc
     assert wavs(ctx.workdir) == files
+
+
+def test_reading_resumes_after_stopping_in_the_check(tmp_path, baseline):
+    ctx = make_workdir(tmp_path)
+    Said.stop_at = "検査"
+    with pytest.raises(Stop):
+        run(ctx)
+    assert_consistent(ctx.workdir)
+    reset()
+    run(ctx)
+    assert not Said.calls  # 読んだ音声は、検査だけをする
+    qc, files = baseline
+    assert Qc.load(ctx.path("qc.json")).model_dump() == qc
+    assert wavs(ctx.workdir) == files
+
+
+# ---- 4. まとめての検査と読み直し -------------------------------------------------------
+
+
+def test_only_misread_sentences_are_read_again(tmp_path):
+    ctx = make_workdir(tmp_path)
+    Said.wrong = {
+        (X, 0): "さしすせそたちつてと。",
+        **{(Y, n): y for n, y in enumerate(("まみむ。", "まみむめもやゆよらりる。", "ま。"))},
+    }
+    run(ctx)
+    assert [c for c in Said.calls if c[1]] == [(X, 1), (Y, 1), (Y, 2)]
+    # 読み上げのモデルを降ろしてから検査する
+    assert Said.events == [
+        *("読み込む", "降ろす", "検査 8"),
+        *("読み込む", "降ろす", "検査 2"),
+        *("読み込む", "降ろす", "検査 1"),
+    ]
+    segs = {s.text: s for s in Qc.load(ctx.path("qc.json")).segments}
+    assert segs[X].status == "ok" and segs[X].attempts == 2
+    # 合格しなければ、一番良かったものを使う
+    assert segs[Y].status == "failed" and segs[Y].heard == "まみむめもやゆよらりる。"
+    assert [t.heard for t in segs[Y].tries] == [Said.wrong[Y, n] for n in range(3)]
+    assert_consistent(ctx.workdir)
+    assert len(list((ctx.workdir / "tts").iterdir())) == len(segs) + 1  # 使わない音声は残さない
+
+
+def test_too_long_audio_is_not_continued(tmp_path):
+    ctx = make_workdir(tmp_path)
+    after = "あいうえおなにぬねのまみむめも。"
+    run(ctx)
+    assert Said.prev[after, 0] == ("tts/u0002_00.0.wav", X)
+    reset()
+    Said.slow = (X, 0)
+    (ctx.workdir / "tts" / "_cache.json").unlink()
+    run(ctx)
+    assert Said.prev[after, 0] is None and (X, 1) in Said.calls

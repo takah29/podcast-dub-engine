@@ -45,11 +45,13 @@ class AdapterImpl(TtsAdapter):
         )
         return np.asarray(x, dtype=np.float32).reshape(-1), self.model.tts_model.sample_rate
 
-    def synthesize(self, job: Job, ref_wav: Path, seed: int) -> tuple[np.ndarray, int]:
+    def synthesize(
+        self, job: Job, ref_wav: Path, seed: int, prev: tuple[str, str] | None = None
+    ) -> tuple[np.ndarray, int]:
         torch.manual_seed(seed)  # 2.0.3 の generate には seed が無い
         kw = {}
-        if job.prev:
-            kw = {"prompt_wav_path": str(self.ctx.path(job.prev[0])), "prompt_text": job.prev[1]}
+        if prev:
+            kw = {"prompt_wav_path": str(self.ctx.path(prev[0])), "prompt_text": prev[1]}
         elif self.p["continuation"] and job.ref.text:
             kw = {"prompt_wav_path": str(ref_wav), "prompt_text": job.ref.text}
         style = job.style or self.p["style"]
