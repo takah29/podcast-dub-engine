@@ -10,7 +10,15 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import yaml
-from dub_core.schemas import SpeakerStyle, Translation, TranslationItem, Turn, Turns
+from dub_core.schemas import (
+    Chapter,
+    Point,
+    SpeakerStyle,
+    Translation,
+    TranslationItem,
+    Turn,
+    Turns,
+)
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.asrfix import fix_names, name_fixes
 from dub_core.stagelib.idioms import idiom_notes
@@ -40,6 +48,10 @@ COMMON_DEFAULTS = {
     "script_chars": 90_000,
     "ad_votes": 3,  # 広告を探す回数。半分を超えて挙がった文だけを省く(本編を省く間違いを防ぐ)
     "review_passes": 2,  # 見直しで問題を探す回数。1回では見逃しがあるので、乱数を変えて繰り返す
+    # 要点と目次は、訳した台本を通して読ませて作る。これより長い台本(字数。1時間半ほど)は、分けて読ませる。
+    # 3時間の台本を一度に渡すと、目次が最初の30分ほどに偏った
+    "outline_chars": 40_000,
+    "points": 7,  # 要点の数の上限
     "review": True,  # 訳し終えてから原文と突き合わせ、意味のずれた訳だけを直す
 }
 
@@ -141,6 +153,7 @@ class TranslateAdapter(Adapter):
             if self.p["review"]:
                 self._review(todo, done, self._brief_text(speakers, terms))
                 self._proofread(done)
+            points, chapters = self._outline(todo, done, speakers)
         finally:
             self.stop()
         items = [
@@ -157,7 +170,9 @@ class TranslateAdapter(Adapter):
             for t in turns
         ]
         model = self.model_name(model)
-        Translation(model=model, speakers=speakers, items=items).save(ctx.path("translation.json"))
+        Translation(
+            model=model, speakers=speakers, items=items, points=points, chapters=chapters
+        ).save(ctx.path("translation.json"))
         ctx.result.models = [model]
         ctx.result.metrics = {
             "translated": sum(not i.skip for i in items),
@@ -168,6 +183,8 @@ class TranslateAdapter(Adapter):
             "repairs": self.repairs,
             "unpolished": self.unpolished,
             "review_fixes": self.reviewed,
+            "points": len(points),
+            "chapters": len(chapters),
         }
 
     def model_name(self, started: str) -> str:
@@ -513,6 +530,80 @@ class TranslateAdapter(Adapter):
         step = f"見直し(全体、{seed + 1}回目)"
         found = [i for fixes in self._map(one, self._windows(turns), step) for i in fixes]
         return {i["id"]: (i["problem"], i["ja"]) for i in found if i["ja"] != done[i["id"]].ja}
+
+    # ---- 要点と目次 ----
+
+    def _outline(
+        self, turns: list[Turn], done: dict[str, TranslationItem], speakers: list[SpeakerStyle]
+    ) -> tuple[list[Point], list[Chapter]]:
+        """訳した台本から、回の要点と目次を作る。"""
+        names = {s.speaker: s.name for s in speakers}
+        said = [t for t in turns if not done[t.id].skip]
+        lines = [
+            f"[{i}] {names.get(t.speaker) or t.speaker}: {done[t.id].ja}"
+            for i, t in enumerate(said)
+        ]
+        parts = split_script(lines, self.p["outline_chars"])
+        try:
+            got = [self._outline_part(said, lines, part, len(parts) == 1) for part in parts]
+            points = [x for d in got for x in d["points"]]
+            if len(parts) > 1:
+                points = self._pick_points(points)
+        except Exception as e:  # noqa: BLE001  訳はできている。補助の要点で、回を失敗させない
+            self.ctx.log(f"要点と目次を省略: {e}")
+            return [], []
+        chapters = [x for d in got for x in d["chapters"]]
+        self.ctx.log(f"要点 {len(points)} 個、目次 {len(chapters)} 個")
+        return (
+            [Point(text=x["text"], ids=[said[n].id for n in x["lines"]]) for x in points],
+            [Chapter(id=said[x["line"]].id, title=x["title"]) for x in chapters],
+        )
+
+    def _outline_part(self, said: list[Turn], lines: list[str], part: range, whole: bool) -> dict:
+        def check(d: dict) -> str | None:
+            for x in d["points"]:  # 指示しても、文の終わりに行の番号を書くことがある
+                x["text"] = re.sub(r"\s*\[[\d,、 〜~-]+\]", "", x["text"]).strip()
+                x["lines"] = sorted(set(x["lines"]))
+            # 同じ行から始まる項目は、先のものだけを残す
+            first = {x["line"]: x for x in reversed(d["chapters"])}
+            d["chapters"] = [first[n] for n in sorted(first)]
+            used = [n for x in d["points"] for n in x["lines"]] + [*first]
+            if any(n not in part for n in used):
+                return f"行の番号は {part[0]} から {part[-1]} の範囲にしてください"
+            if not d["chapters"] or not d["points"] or not all(x["lines"] for x in d["points"]):
+                return "要点と、その根拠の行、目次を、どれも空にしないでください"
+            return None
+
+        minutes = (said[part[-1]].end - said[part[0]].start) / 60
+        user = P.OUTLINE_USER.format(
+            title=self.ctx.meta.title or "(題名なし)",
+            part="" if whole else "次は、長い台本の一部です。",
+            script="\n".join(lines[part.start : part.stop]),
+            unit="回" if whole else "部分",
+            points="5〜7" if whole else "4〜5",
+            chapters=max(3, round(minutes / 6)),
+        )
+        d = self._json(P.OUTLINE_SYSTEM, user, P.OUTLINE_SCHEMA, check, steady=True)
+        d["points"] = d["points"][: self.p["points"]]
+        return d
+
+    def _pick_points(self, points: list[dict]) -> list[dict]:
+        """台本を分けて作った要点から、回全体の要点を選ぶ。"""
+        n = self.p["points"]
+        if len(points) <= n:
+            return points
+
+        def check(d: dict) -> str | None:
+            d["pick"] = sorted({i for i in d["pick"] if 0 <= i < len(points)}) or None
+            return None if d["pick"] else f"番号は 0 から {len(points) - 1} の範囲で選んでください"
+
+        user = P.PICK_USER.format(
+            title=self.ctx.meta.title or "(題名なし)",
+            points="\n".join(f"[{i}] {x['text']}" for i, x in enumerate(points)),
+            n=n,
+        )
+        picked = self._json(P.OUTLINE_SYSTEM, user, P.PICK_SCHEMA, check, steady=True)["pick"]
+        return [points[i] for i in picked[:n]]
 
     def _json(
         self, system: str, user: str, schema: dict, check, seed: int = 0, steady: bool = False

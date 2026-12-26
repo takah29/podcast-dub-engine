@@ -189,6 +189,35 @@ PROOF_USER = """次の台本は、そのまま声に出して読まれます。�
 台本:
 {ja}"""
 
+OUTLINE_SYSTEM = """あなたは、ポッドキャストの内容を正確にまとめる編集者です。台本に書かれていることだけを使い、台本に無いことは書きません。"""
+
+OUTLINE_USER = """番組の回: {title}
+
+{part}
+<台本>
+{script}
+</台本>
+
+この{unit}の要点と目次を、日本語で作ってください。目次は、台本の最後まで偏りなく区切ってください。
+
+- 要点は {points} 個。聞く前に読んで、何が話されるかが具体的に分かる文にする。1 個 40〜80 字。
+- 誰の考えかが大事なときは、話者の名前を入れる。話者の推測や条件つきの話を、事実のように書かない。
+- 数字と固有名詞は、台本のとおりに書く。
+- 広告や番組の宣伝は入れない。
+- lines には、その要点の根拠になる行の番号を 1〜4 個入れる。
+- text には、行の番号を書かない。
+- 目次は {chapters} 個ほど。話題が大きく変わる所で区切る。最初の項目は、最初の行から始める。
+- 題名は 10〜25 字。何の話かが具体的に分かるように書く。
+- line には、その話題が始まる行の番号を入れる。質問で話題が変わるときは、質問の行にする。"""
+
+PICK_USER = """番組の回: {title}
+
+<要点の候補>
+{points}
+</要点の候補>
+
+回全体の要点として大事なものを {n} 個選び、番号を答えてください。似たものは 1 つだけ選び、話題が偏らないようにしてください。"""
+
 
 def obj(**props) -> dict:
     return {
@@ -211,6 +240,12 @@ BRIEF_SCHEMA = obj(
 
 
 ADS_SCHEMA = obj(ads=arr(obj(first={"type": "integer"}, last={"type": "integer"}, what=STR)))
+
+OUTLINE_SCHEMA = obj(
+    points=arr(obj(text=STR, lines=arr({"type": "integer"}))),
+    chapters=arr(obj(line={"type": "integer"}, title=STR)),
+)
+PICK_SCHEMA = obj(pick=arr({"type": "integer"}))
 
 
 def review_schema(ids: list[str]) -> dict:

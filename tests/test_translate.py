@@ -102,3 +102,74 @@ def test_logged_answers_are_capped(common):
     long = "あ" * 9000
     _, a, _ = run(common, lambda ids: answer(("u9", long)), {f"u{i}": "下訳" for i in range(3)})
     assert max(map(len, a.ctx.lines)) < common.MAX_LOGGED + 100
+
+
+def outline(common, replies, texts, **params):
+    """訳 texts の要点と目次を作る。replies は、LLM の答えの順。(要点, 目次, adapter, 渡した文章)"""
+    asked = []
+
+    class Fake(common.TranslateAdapter):
+        DEFAULTS = common.COMMON_DEFAULTS
+
+        def start(self, ctx):
+            return "fake"
+
+        def ask(self, system, user, schema, seed, steady=False):
+            asked.append(user)
+            return json.dumps(replies[len(asked) - 1], ensure_ascii=False)
+
+    a = Fake(params)
+    a.ctx, a.repairs = Ctx(), 0
+    turns = [
+        Turn(id=f"u{i}", speaker="S1", start=i * 60, end=i * 60 + 60, text="x", words=[])
+        for i in range(len(texts))
+    ]
+    done = {
+        t.id: common.TranslationItem(id=t.id, ja=x, skip=not x)
+        for t, x in zip(turns, texts, strict=True)
+    }
+    points, chapters = a._outline(turns, done, [common.SpeakerStyle(speaker="S1", name="ヴァオ")])
+    return points, chapters, a, asked
+
+
+def part(points, chapters):
+    return {
+        "points": [{"text": t, "lines": n} for t, n in points],
+        "chapters": [{"line": n, "title": t} for n, t in chapters],
+    }
+
+
+def test_outline_points_to_turns_that_are_read(common):
+    """読み上げない発話は渡さない。答えの行の番号は、発話の ID に直す。"""
+    reply = part(
+        [("素数の話。 [1, 0]", [1, 0]), ("ヴァオの考え。[0-1]", [1])],
+        [(1, "後半"), (0, "前半"), (1, "重なり")],
+    )
+    points, chapters, _, asked = outline(common, [reply], ["あ", "", "い"])
+    assert "[0] ヴァオ: あ\n[1] ヴァオ: い\n" in asked[0]
+    assert [(p.text, p.ids) for p in points] == [
+        ("素数の話。", ["u0", "u2"]),
+        ("ヴァオの考え。", ["u2"]),
+    ]
+    assert [(c.id, c.title) for c in chapters] == [("u0", "前半"), ("u2", "後半")]
+
+
+def test_outline_of_a_long_script_is_made_in_parts(common):
+    replies = [
+        part([("A", [0]), ("B", [1])], [(0, "一")]),
+        part([("C", [2]), ("D", [3])], [(2, "二")]),
+        {"pick": [3, 0, 9]},
+    ]
+    points, chapters, _, asked = outline(
+        common, replies, ["あ" * 40] * 4, outline_chars=100, points=2
+    )
+    assert len(asked) == 3 and "[2]" not in asked[0]
+    assert [p.text for p in points] == ["A", "D"]
+    assert [c.id for c in chapters] == ["u0", "u2"]
+
+
+def test_outline_failure_does_not_stop_the_episode(common):
+    bad = part([("A", [5])], [(0, "一")])  # 台本に無い行
+    points, chapters, a, asked = outline(common, [bad] * 3, ["あ"])
+    assert points == chapters == [] and len(asked) == 3
+    assert any("要点と目次を省略" in x for x in a.ctx.lines)

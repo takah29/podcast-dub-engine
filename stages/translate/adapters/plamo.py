@@ -1,6 +1,6 @@
 """PLaMo 翻訳モデル(翻訳専用)で訳す。
 
-広告の検出と、話者・用語の下調べは、指示に従える LLM(repo / file)が受け持つ。
+広告の検出、話者・用語の下調べ、要点と目次は、指示に従える LLM(repo / file)が受け持つ。
 `polish: true` なら、PLaMo の訳を下訳にして、その LLM が話し言葉に整える。
 VRAM に同時には載らないので、2つのモデルを順番に動かす。
 """
@@ -72,11 +72,9 @@ class AdapterImpl(LlamaCpp):
             drafts = self._drafts(server.url, todo, speakers, terms)
         finally:
             server.stop()
+        self.start(self.ctx)
         if p["polish"]:
-            self.start(self.ctx)
             return super().translate_all(todo, speakers, terms, drafts)
-        if p["review"]:
-            self.start(self.ctx)
         return {
             k: TranslationItem(id=k, ja=finish(spoken_form(v, terms)), skip=False)
             for k, v in drafts.items()

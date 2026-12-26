@@ -139,6 +139,8 @@ stages:
   | `en`, `ja` | 原文と訳文 |
   | `skip`, `reason` | 読み上げない発話と、その理由(`backchannel` / `filler` / `ad`) |
 
+  ほかに、LLM が訳から作った `points`(要点。`text` と、根拠の発話 `ids`)と `chapters`(目次。話題が始まる発話の `id` と `title`)があります。作れなかったときは空です。要点には間違いが混ざることがあります
+
 - `ja.srt`: 日本語音声に合わせた字幕。1文ずつで、話し手が変わったところに名前を付ける
 - `bilingual.txt`: 発話ごとに、日本語音声での時刻・話者・訳・原文を並べた対訳。広告として省いた発話は原文だけ載せる
 - `manifest.json`: `schema_version`、`engine_version`、`config_hash`、入力のハッシュ、全体の `status`(`running` / `done` / `done_with_fallback` / `failed`)と、ステージごとの状態、モデル、設定のハッシュ、処理時間、ピーク VRAM、指標

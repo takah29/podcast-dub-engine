@@ -169,7 +169,12 @@ class AdapterImpl(Adapter):
             )
         dur = len(mix) / sr
         transcript = Transcript(
-            engine_version=ctx.req.engine_version, title=ctx.meta.title, duration=dur, items=out
+            engine_version=ctx.req.engine_version,
+            title=ctx.meta.title,
+            duration=dur,
+            items=out,
+            points=tr.points,
+            chapters=tr.chapters,
         )
         transcript.save(ctx.path("transcript.json"))
         text = {s.path: s.text for s in segs}

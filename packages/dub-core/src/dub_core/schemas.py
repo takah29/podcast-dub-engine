@@ -148,10 +148,26 @@ class TranslationItem(Part):
     reason: SkipReason | None = None
 
 
+class Point(Part):
+    """回の要点。LLM が書くので、間違いが混ざる。"""
+
+    text: str
+    ids: list[str] = Field(description="根拠の発話の ID。1つ以上")
+
+
+class Chapter(Part):
+    """目次の項目。"""
+
+    id: str = Field(description="話題が始まる発話の ID")
+    title: str
+
+
 class Translation(Doc):
     model: str
     speakers: list[SpeakerStyle] = Field(default_factory=list)
     items: list[TranslationItem]
+    points: list[Point] = Field(default_factory=list)
+    chapters: list[Chapter] = Field(default_factory=list)
 
 
 # ---- 6 tts ---------------------------------------------------------------------------
@@ -201,6 +217,8 @@ class Transcript(Doc):
     title: str | None = None
     duration: float
     items: list[TranscriptItem]
+    points: list[Point] = Field(default_factory=list, description="要点。作れなければ空")
+    chapters: list[Chapter] = Field(default_factory=list, description="目次。作れなければ空")
 
 
 # ---- manifest ---------------------------------------------------------------------------------
