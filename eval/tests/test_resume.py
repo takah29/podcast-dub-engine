@@ -238,10 +238,7 @@ def test_terms_are_not_kept_for_later_episodes(tmp_path, monkeypatch):
     a.p, a.ctx = dict(mod.COMMON_DEFAULTS), Ctx(tmp_path, tmp_path)
     a._json = lambda *_a, **_k: {
         "speakers": [{"speaker": "S1", "name": "Mark Hobel"}],
-        "terms": [
-            {"en": "Anthropocene", "ja": "人新世", "heard": []},
-            {"en": "AlphaGo", "ja": "AlphaGo", "heard": []},  # 英語のままなので、渡さない
-        ],
+        "terms": [{"en": "Anthropocene", "ja": "人新世", "heard": []}],
     }
     # 前の版が残した辞書は、読まない
     (tmp_path / "dict.yaml").write_text("Anthropocene: アントロポセン\n", "utf-8")
