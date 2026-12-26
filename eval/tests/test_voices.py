@@ -203,9 +203,11 @@ def test_chosen_voice_has_no_fallback(tmp_path):
 
 
 def test_reference_far_from_the_original_voice_is_rejected():
-    from adapters._ja_ref import off_pitch
+    from adapters._ja_ref import fault
 
     sr = 16000
     x = np.sin(2 * np.pi * 150 * np.arange(sr * 3) / sr).astype(np.float32)
-    assert off_pitch(None, x, sr, 140.0) is None and off_pitch(None, x, sr, None) is None
-    assert off_pitch(None, x, sr, 100.0)[0] == pytest.approx(0.29, abs=0.02)
+    text = "あいうえおかきくけこ。"
+    assert fault(text, x, sr, 140.0) == fault(text, x, sr, None) == (0, "")
+    assert fault(text, x, sr, 100.0)[0] == pytest.approx(0.29, abs=0.02)
+    assert fault("はい。", x, sr, 140.0) == (0.5, "長すぎる")

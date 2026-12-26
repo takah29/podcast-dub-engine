@@ -148,7 +148,6 @@ def assign_presets(
 
 class TtsAdapter(Adapter):
     STYLE = False  # 話し方の指示を文で受け取れるか
-    out_dir = "tts"  # 音声と記録の置き場所
 
     def __init__(self, params: dict):
         super().__init__(params)
@@ -175,10 +174,6 @@ class TtsAdapter(Adapter):
     def clone_refs(self, refs: dict[str, Ref]) -> dict[str, Ref]:
         """声を複製する話者の手本を、モデルに合うものに替える。モデルを読み込む前に呼ばれる。"""
         return refs
-
-    def voice_fault(self, job: Job, x: np.ndarray, sr: int) -> tuple[float, str] | None:
-        """声の外れ方の減点と理由。本文では見ない(手本を作るときだけ、_ja_ref.py が見る)。"""
-        return None
 
     def _voices(self, speakers: list[str], names: dict[str, str]) -> dict[str, dict]:
         """設定の声の指定を、話者の記号ごとにまとめる。"""
@@ -336,7 +331,7 @@ class TtsAdapter(Adapter):
                 split_sentences(it.ja, self.p["max_chars"], self.p["min_chars"])
             )
         ]
-        rels = [f"{self.out_dir}/{j.utt_id}_{j.index:02d}.wav" for j in jobs]
+        rels = [f"tts/{j.utt_id}_{j.index:02d}.wav" for j in jobs]
         first = 0
         for n, job in enumerate(jobs):
             if n and jobs[n - 1].utt_id != job.utt_id:
@@ -363,7 +358,7 @@ class TtsAdapter(Adapter):
 
     def _load_cache(self) -> dict:
         """文ごとの記録(鍵と結果)。記録のある文は、wav がその結果と一致している。"""
-        path = self.ctx.path(self.out_dir, "_cache.json")
+        path = self.ctx.path("tts", "_cache.json")
         if not path.exists():
             return {}
         try:
@@ -373,9 +368,7 @@ class TtsAdapter(Adapter):
             return {}
 
     def _save_cache(self, cache: dict) -> None:
-        write_atomic(
-            self.ctx.path(self.out_dir, "_cache.json"), json.dumps(cache, ensure_ascii=False)
-        )
+        write_atomic(self.ctx.path("tts", "_cache.json"), json.dumps(cache, ensure_ascii=False))
 
     def _keys(self, jobs: list[Job]) -> list[str]:
         """文ごとの使い回しの鍵。前の文の鍵も含むので、前の文が変われば続きの文も読み直す。"""
@@ -399,7 +392,7 @@ class TtsAdapter(Adapter):
         不合格のままでも、いちばん良かったものを使う。同梱の声で読み直すと、急に別人の声になり、
         多少の読み違いより気になるため。
         """
-        self.ctx.path(self.out_dir).mkdir(parents=True, exist_ok=True)
+        self.ctx.path("tts").mkdir(exist_ok=True)
         cache, keys = self._load_cache(), self._keys(jobs)
         # 記録は、wav と一致するものだけを残す
         done: dict[str, dict] = {}
@@ -430,9 +423,9 @@ class TtsAdapter(Adapter):
             for i in todo:
                 self._settle(jobs[i], rels[i], done[rels[i]])
             self._save_cache(done)
-        keep = {*rels, f"{self.out_dir}/_cache.json"}
-        for f in self.ctx.path(self.out_dir).iterdir():  # 使わなかった音声を消す
-            if f"{self.out_dir}/{f.name}" not in keep:
+        keep = {*rels, "tts/_cache.json"}
+        for f in self.ctx.path("tts").iterdir():  # 使わなかった音声を消す
+            if f"tts/{f.name}" not in keep:
                 f.unlink()
         return [TtsSegment.model_validate(done[rel]["segment"]) for rel in rels]
 
@@ -472,10 +465,6 @@ class TtsAdapter(Adapter):
             if too_long(job.text, t["duration"]):
                 c += 0.5  # 息やうなり声が付いている
                 why.append("長すぎる")
-            x, sr = sf.read(self.ctx.path(path), dtype="float32")
-            if fault := self.voice_fault(job, x, sr):
-                c += fault[0]
-                why.append(fault[1])
             t.update(heard=heard, cer=c, why="、".join(why))
 
     def _settle(self, job: Job, rel: str, r: dict) -> None:
@@ -490,7 +479,7 @@ class TtsAdapter(Adapter):
             self.ctx.log(f"{rel}: {len(tries)} 回読んでも不合格({t['why']})「{t['heard']}」")
         elif job.ref is self.standard.get(job.ref.speaker):
             status = "fallback"  # 手本が無くて、最初から最後まで標準音声で読む話者
-        tmp = self.ctx.path(self.out_dir, "_best.wav")
+        tmp = self.ctx.path("tts", "_best.wav")
         shutil.copyfile(self.ctx.path(_try_path(rel, best)), tmp)
         replace_durably(tmp, self.ctx.path(rel))
         r["segment"] = TtsSegment(
