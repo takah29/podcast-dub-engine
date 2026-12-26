@@ -18,7 +18,6 @@ from dub_core.stagelib.jatext import (
     unify_names,
 )
 from dub_core.stagelib.official import apply_transcript, read_transcript
-from dub_core.stagelib.tempo import medians, tempo
 from dub_core.stagelib.timeline import Clip, Gaps, layout, natural_pauses, utterance_spans
 from dub_core.stagelib.turns import (
     TurnParams,
@@ -138,14 +137,6 @@ def test_cer_accepts_names_heard_as_english():
     assert cer_with_wildcards("インディケータデス", ["", "デス"], [9]) == 0
     assert cer_with_wildcards("インディケータデス", ["", "マス"], [9]) == pytest.approx(1 / 9)
     assert cer_with_wildcards("デス", ["", "デス"], [9]) > 0.5
-
-
-def test_tempo_changes_only_outliers():
-    usual = medians([("A", r) for r in (7, 8, 8, 8, 9)] + [("B", None)])
-    assert usual == {"A": 8, "B": 8}
-    assert tempo(8.8, 8, 0.13) == 1.0 and tempo(None, 8, 0.13) == 1.0
-    assert tempo(16, 8, 0.13) == pytest.approx(1 / 1.4, abs=0.001)
-    assert 6 * tempo(6, 8, 0.13) == pytest.approx(8 * 0.87, abs=0.01)
 
 
 def test_reading_normalization_absorbs_long_vowels():

@@ -111,7 +111,6 @@ stages:
   refs:
     params:
       prefer: clean                 # 手本に、最も雑音の少ない区間を選ぶ(既定は calm: 落ち着いた区間)
-      soften_db: 5                  # 手本の高い音を和らげる(既定は 0。声が硬いと感じるとき)
   tts:
     params:
       default_voice: preset         # 指定のない話者は、同梱の声で読む(既定は clone: 元の声を複製)

@@ -40,15 +40,6 @@ def calmness(x: np.ndarray, sr: int, words: int) -> tuple[float, float, float, f
     return spread, words / (len(x) / sr), float(np.median(f0)), float(db.std())
 
 
-def soften(x: np.ndarray, sr: int, db: float, lo: float = 1500.0, hi: float = 6000.0) -> np.ndarray:
-    """lo から hi にかけて、なだらかに db 下げる(声の芯は残し、張り・硬さを和らげる)。"""
-    if not db:
-        return x
-    f = np.fft.rfftfreq(len(x), 1 / sr)
-    t = np.clip(np.log(np.maximum(f, 1) / lo) / np.log(hi / lo), 0, 1)
-    return np.fft.irfft(np.fft.rfft(x) * 10 ** (-db * t / 20), len(x)).astype(np.float32)
-
-
 class AdapterImpl(Adapter):
     DEFAULTS = {
         "min_sec": 8.0,
@@ -58,7 +49,6 @@ class AdapterImpl(Adapter):
         "whole_under": 3.0,  # 選んだ区間がこの秒数より短ければ、その話者の発話を全部つなぐ
         # calm: 雑音の少なさが最良から 6dB 以内の区間のうち、落ち着いた話し方の区間 / clean: 最もきれいな区間
         "prefer": "calm",
-        "soften_db": 0.0,  # 手本の 1.5kHz から上を、なだらかに下げる量(6kHz 以上でこの値)。0 なら下げない
     }
 
     def run(self, ctx: StageContext) -> None:
@@ -86,7 +76,6 @@ class AdapterImpl(Adapter):
                 continue
             rel = f"refs/{spk}.wav"
             snr = snr_db(clip, sr)
-            clip = soften(clip, sr, self.p["soften_db"])
             sf.write(ctx.path(rel), clip / max(np.abs(clip).max(), 1e-6) * 0.9, sr)
             note = f"{where}, 発話と隙間の差 {snr:.0f}dB" + (", 落ち着いた区間" if calm else "")
             refs.append(Ref(speaker=spk, path=rel, text=text, duration=len(clip) / sr, note=note))

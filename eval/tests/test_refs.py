@@ -25,18 +25,6 @@ def _tone(hz: float, sr: int = 16000, sec: float = 1.0) -> np.ndarray:
     return np.sin(2 * np.pi * hz * np.arange(int(sr * sec)) / sr).astype(np.float32)
 
 
-def test_soften_lowers_only_the_highs():
-    sr = 16000
-
-    def level(x):
-        return 20 * np.log10(np.sqrt((x**2).mean()))
-
-    for hz, drop in ((500, 0.0), (7000, 5.0)):
-        x = _tone(hz, sr)
-        assert abs(level(x) - level(select.soften(x, sr, 5.0)) - drop) < 0.3
-    assert select.soften(_tone(7000), sr, 0) is not None
-
-
 def test_calmness_sees_a_wider_pitch_range():
     sr = 16000
     t = np.arange(sr * 3) / sr

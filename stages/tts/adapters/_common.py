@@ -18,12 +18,11 @@ import yaml
 from dub_core.fsutil import replace_durably, write_atomic
 from dub_core.schemas import Qc, Ref, Refs, Translation, TtsSegment, Turns
 from dub_core.stage_api import Adapter, StageContext
-from dub_core.stagelib.cer import reading_cer
+from dub_core.stagelib.cer import moras, reading_cer
 from dub_core.stagelib.jatext import (
     split_sentences,
 )
 from dub_core.stagelib.pitch import median_pitch, octaves
-from dub_core.stagelib.tempo import medians, moras, rate, tempo
 
 COMMON_DEFAULTS = {
     "max_chars": 80,
@@ -35,10 +34,6 @@ COMMON_DEFAULTS = {
     "failed_retries": 8,  # 不合格が続くときの作り直しの上限
     "judge": "large-v3",  # 判定用 ASR。全候補の評価で同じものを使い続ける
     "seed": 0,
-    # 話す速さのムラを、この割合に収まるように再生速度で伸び縮みさせる。0 ならしない。
-    # 手本の複製と前の文に続けて読む方式で、ばらつきは元の英語の話者(13〜14%)より小さい 8〜10% になった。
-    # 伸び縮みは自然な緩急も削り、ゆっくり区切った文を速めると早口に聞こえるので、既定ではしない
-    "rate_band": 0.0,
     # 話者の名前か記号(S1 など)→ 声の指定。書いていない話者は、元の音声から選んだ手本を使う。
     #   preset: 同梱の声の名前(stages/tts/voices/)
     #   ref: 手本にする音声ファイル(5〜20 秒)、text: その書き起こし
@@ -53,7 +48,6 @@ VOICE_KEYS = {"preset", "ref", "text", "design", "style"}
 NOT_IN_KEY = {
     "voices",
     "default_voice",
-    "rate_band",
     "chain",
 }
 VOICES_DIR = Path(__file__).resolve().parent.parent / "voices"
@@ -389,7 +383,6 @@ class TtsAdapter(Adapter):
                 head = seg
             if n % 10 == 0 or n == len(jobs):
                 ctx.log(f"{n}/{len(jobs)} 文")
-        self._even_out(jobs, out)
         keep = {s.path for s in out} | {"tts/_cache.json"}
         for f in ctx.path("tts").iterdir():  # 前回の訳で作った、もう使わない音声を消す
             if f"tts/{f.name}" not in keep:
@@ -408,7 +401,6 @@ class TtsAdapter(Adapter):
             "segments": len(out),
             "failed": len(bad),
             "retried": sum(s.attempts > 1 for s in out),
-            "stretched": sum(s.tempo != 1.0 for s in out),
             "mean_cer": round(sum(s.cer or 0 for s in out) / max(len(out), 1), 4),
             "duration": round(sum(s.duration for s in out), 1),
         }
@@ -430,20 +422,14 @@ class TtsAdapter(Adapter):
     def _key(self, name: str, job: Job) -> str:
         ref = self.ctx.path(job.ref.path).read_bytes() if job.ref.path else b""
         p = {k: v for k, v in self.p.items() if k not in NOT_IN_KEY}
-        raw = json.dumps([name, job.text, job.ref.text, p], sort_keys=True, ensure_ascii=False)
+        # 記録の項目が変わったら、前の版の記録は使わない
+        fields = sorted(TtsSegment.model_fields)
+        raw = json.dumps([name, job.text, job.ref.text, p, fields], sort_keys=True)
         raw += job.style
         if job.prev:
-            # 前の文の音声ではなく鍵を使う。速さをならすために前の文だけ作り直しても、この文は使い回す
+            # 前の文の音声ではなく鍵を使う。前の文だけ作り直しても、この文は使い回す
             raw += job.prev[1] + job.prev[2]
         return hashlib.sha256(raw.encode() + ref).hexdigest()
-
-    def _even_out(self, jobs: list[Job], out: list[TtsSegment]) -> None:
-        """話す速さのムラを抑える、伸び縮みの倍率を決める。"""
-        speaker = [j.ref.speaker for j in jobs]
-        rates = [rate(x.text, x.duration) for x in out]
-        usual = medians(list(zip(speaker, rates, strict=True)))
-        for who, r, seg in zip(speaker, rates, out, strict=True):
-            seg.tempo = tempo(r, usual.get(who), self.p["rate_band"])
 
     def _make(self, job: Job, rel: str, judge: Judge) -> TtsSegment:
         """1文を読み上げ、音声を rel に置く。

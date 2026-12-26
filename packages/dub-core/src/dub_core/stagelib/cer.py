@@ -41,6 +41,11 @@ _LONG = {
 }
 
 
+def moras(text: str) -> int:
+    """拍の数。小さい「ゃゅょ」などは、前の字と合わせて1拍に数える。"""
+    return len(re.sub("[ァィゥェォャュョヮ]", "", reading(text)))
+
+
 def normalize_reading(kana: str) -> str:
     """長音の書き方の違いと、記号・小さな表記ゆれを吸収する。"""
     s = to_katakana(unicodedata.normalize("NFKC", kana))

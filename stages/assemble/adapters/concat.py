@@ -108,7 +108,7 @@ class AdapterImpl(Adapter):
             raise RuntimeError("読み上げた音声が1つもありません")
 
         def load(s) -> np.ndarray:
-            x = self._read(ctx.path(s.path), sr, s.tempo * self.p["speed"])
+            x = self._read(ctx.path(s.path), sr, self.p["speed"])
             return smooth_edges(remove_ticks(clean_pauses(x, sr), sr), sr)
 
         with ThreadPoolExecutor(min(16, os.cpu_count() or 1)) as pool:  # 重い処理は ffmpeg 側
