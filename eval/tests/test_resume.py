@@ -296,7 +296,7 @@ def test_long_script_is_read_in_parts(tmp_path):
     assert ads > 3 and ads % a.p["ad_votes"] == 0
     speakers, terms = a._brief(turns)
     briefs = asked[ads:]
-    assert len(briefs) > 1 and terms == {"AI": "エーアイ"}
+    assert len(briefs) > 1 and terms == {"AI": "AI"}
     assert [s.name for s in speakers] == ["先の名", "ゲスト"]
     assert "ここまでの話者" not in briefs[0] and "S1: 先の名" in briefs[1]
     body = "\n".join(briefs)

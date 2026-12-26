@@ -18,10 +18,12 @@ from dub_core.stagelib.asrfix import fix_names, name_fixes, spell_out_terms
 from dub_core.stagelib.idioms import idiom_notes
 from dub_core.stagelib.jatext import (
     changes,
+    english_left,
     finish,
     long_kana_title,
     lost_names,
     new_doubling,
+    short_term,
     small_fixes,
     spoken_form,
     unify_names,
@@ -293,7 +295,8 @@ class TranslateAdapter(Adapter):
         if added:
             text = yaml.safe_dump({**saved, **added}, allow_unicode=True, sort_keys=False)
             write_atomic(path, "# 読み方辞書(英語: 読み)。手で直した内容は上書きしない\n" + text)
-        return speakers, {**new, **saved, **m.glossary}
+        terms = {**new, **saved, **m.glossary}
+        return speakers, {en: short_term(en, ja) for en, ja in terms.items()}
 
     @staticmethod
     def _load_dict(path: Path) -> dict[str, str]:
@@ -377,15 +380,15 @@ class TranslateAdapter(Adapter):
 
         def check(d: dict) -> str | None:
             got = [i["id"] for i in d["items"]]
-            for i in d["items"]:  # 機械的に直せる略語・記号・句点は、聞き直さずに直す
+            for i in d["items"]:  # 機械的に直せる記号・句点は、聞き直さずに直す
                 i["ja"] = unify_names(finish(spoken_form(i["ja"].strip())), self.names, self.people)
             if sorted(got) != sorted(ids):
                 return f"id が合いません。{ids} を1つずつ出力してください"
             for i in d["items"]:
                 if not i["skip"] and not i["ja"].strip():
                     return f"{i['id']} の訳が空です"
-                if not i["skip"] and (m := re.search(r"[A-Za-z]{2,}", i["ja"])):
-                    return f"{i['id']} に英字「{m.group()}」が残っています。読みをカタカナで書いてください"
+                if not i["skip"] and (word := english_left(i["ja"])):
+                    return f"{i['id']} に英単語「{word}」が残っています。読みをカタカナで書いてください"
             for i in d["items"]:
                 if not i["skip"] and long_kana_title(i["ja"]):
                     return f"{i['id']} の題名が長い英字の音写です。副題は、意味を日本語に訳してください"
@@ -513,8 +516,8 @@ class TranslateAdapter(Adapter):
                     i["ja"] = unify_names(
                         finish(spoken_form(i["ja"].strip())), self.names, self.people
                     )
-                    if m := re.search(r"[A-Za-z]{2,}", i["ja"]):
-                        return f"{i['id']} に英字「{m.group()}」が残っています。読みをカタカナで書いてください"
+                    if word := english_left(i["ja"]):
+                        return f"{i['id']} に英単語「{word}」が残っています。読みをカタカナで書いてください"
                 return None
 
             user = P.REVIEW_USER.format(
@@ -556,8 +559,8 @@ class TranslateAdapter(Adapter):
             self.repairs += 1
             self.ctx.log(f"聞き直し: {problem}")
             note = f"\n\n前回の出力の問題: {problem}"
-            # 英字の指摘は、意図した言い換えのこともある。同じ指摘が続いたら先へ進む
-            minor = last is not None and "英字" in problem
+            # 英単語の指摘は、意図した言い換えのこともある。同じ指摘が続いたら先へ進む
+            minor = last is not None and "英単語" in problem
             if minor and (problem == before or n == self.p["retries"]):
                 return last
             before = problem

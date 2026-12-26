@@ -284,8 +284,8 @@ def long_kana_title(text: str) -> bool:
 _WORDS = {
     "youtube": "ユーチューブ",
     "tiktok": "ティックトック",
-    "chatgpt": "チャットジーピーティー",
-    "openai": "オープンエーアイ",
+    "chatgpt": "チャットGPT",
+    "openai": "オープンAI",
     "google": "グーグル",
     "apple": "アップル",
     "amazon": "アマゾン",
@@ -313,7 +313,10 @@ _HALF = {c + 0xFEE0: c for c in range(0x30, 0x7B) if chr(c).isalnum()}
 
 
 def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
-    """翻訳専用モデルの訳を、読み上げ用の表記にする(英字・通貨・記号を読みに直す)。"""
+    """翻訳専用モデルの訳を、読み上げ用の表記にする(通貨・記号を読みに直す)。
+
+    1文字ずつ読む略語(AI、14A)は、英字のまま残す。
+    """
     text = text.translate(_HALF)
     for k in sorted(terms or {}, key=len, reverse=True):
         # 前後が英数字のときは、別の語の一部なので触らない
@@ -343,16 +346,42 @@ def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
         r"ドット・?オー(?:・?アール)?(?:・?ジー)?(?![ァ-ヶー])", "ドット・オーアールジー", text
     )
     text = _WORD.sub(lambda m: _WORDS[m.group().lower()], text)
-    # 大文字だけの略語は、1文字ずつ読む。複数形や所有格の s は落とす
-    text = spell_letters(text)
+    # 略語の、複数形や所有格の s は落とす
+    return re.sub(r"(?<![A-Za-z])([A-Z]{2,5})(?:'?s)(?![A-Za-z])", r"\1", text)
+
+
+def english_left(text: str) -> str | None:
+    """訳に残った英単語。大文字と数字だけの略語(AI、14A、CFET)は、英字のままでよい。"""
+    for m in re.finditer(r"[A-Za-z]{2,}", text):
+        if not re.fullmatch("[A-Z]{2,5}", m.group()):
+            return m.group()
+    return None
+
+
+def short_term(en: str, ja: str) -> str:
+    """用語の訳に、1文字ずつの読みで書かれた略語があれば、英字に戻す(エーアイ → AI)。
+
+    ナサ(NASA)のように、単語として読むものは変えない。
+    """
+    if re.fullmatch(r"\d+[A-Z]{1,3}|[A-Z]{1,3}-?\d+", en):  # 14A、N3
+        return en
+    for run in re.findall(r"(?<![A-Za-z])[A-Z]{2,5}(?![A-Za-z])|(?<=[a-z])[A-Z]{2,5}\b", en):
+        ja = re.sub("・?".join(_LETTERS[c] for c in run), run, ja)
+    return ja
+
+
+def spell_out(text: str) -> str:
+    """英字と算用数字を、すべて読みで書く。英字や数字をうまく読めないモデルに渡すとき。"""
     # 名前の直後の肩書は、つなげて読まない(ブアンシーイーオー)
-    return re.sub(
-        r"(?<=・)([ァ-ヶー]{2,}?)(シー(?:イー|エフ|オー|ティー)オー)(?![ァ-ヶー])", r"\1・\2", text
-    )
+    text = re.sub(r"(?<=・)([ァ-ヶー]{2,})(?=C[EFOT]O(?![A-Za-z]))", r"\1・", text)
+    return kanji_numbers(spell_letters(text))
 
 
 def spell_letters(text: str) -> str:
-    """大文字の略語を、1文字ずつの読みにする(NPR → エヌピーアール)。"""
+    """大文字の略語と、1字だけの英字を、1文字ずつの読みにする(NPR → エヌピーアール、14A → 14エー)。"""
+    text = re.sub(
+        r"(?<![A-Za-z])[A-Za-z](?![A-Za-z'’])", lambda m: _LETTERS[m.group().upper()], text
+    )
     return re.sub(
         r"(?<![A-Za-z])([A-Z]{2,5})(?:'?s)?(?![A-Za-z])",
         lambda m: "".join(_LETTERS[c] for c in m.group(1)),

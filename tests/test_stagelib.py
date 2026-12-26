@@ -7,13 +7,16 @@ from dub_core.stagelib.cer import cer, cer_with_wildcards, edit_distance, normal
 from dub_core.stagelib.chunking import speech_chunks
 from dub_core.stagelib.idioms import idiom_notes
 from dub_core.stagelib.jatext import (
+    english_left,
     finish,
     fix_misread,
     kanji_numbers,
     long_kana_title,
     lost_names,
     new_doubling,
+    short_term,
     small_fixes,
+    spell_out,
     split_sentences,
     spoken_form,
     unify_names,
@@ -172,8 +175,8 @@ def test_layout_gaps():
 
 
 def test_spoken_form():
-    terms = {"OpenAI": "オープンエーアイ", "Open": "オープン"}
-    assert spoken_form("OpenAIのCEOは", terms) == "オープンエーアイのシーイーオーは"
+    terms = {"OpenAI": "オープンAI", "Open": "オープン"}
+    assert spoken_form("OpenAIのCEOは", terms) == "オープンAIのCEOは"
     assert spoken_form("$500万、約20%増") == "500万ドル、約20パーセント増"
     assert spoken_form("$1,200と£3.5") == "1,200ドルと3.5ポンド"
     assert spoken_form("国内総生産(GDP)が") == "国内総生産が"
@@ -281,18 +284,40 @@ def test_small_fixes():
 
 
 def test_spoken_form_common_words():
-    assert (
-        spoken_form("YouTubeとChatGPT、ToDo")
-        == "ユーチューブとチャットジーピーティー、トゥードゥー"
-    )
-    assert spoken_form("\uff33\uff2e\uff2cは\uff13年") == "エスエヌエルは3年"
-    assert spoken_form("ハルセン・ブアンCEOは") == "ハルセン・ブアン・シーイーオーは"
+    assert spoken_form("YouTubeとChatGPT、ToDo") == "ユーチューブとチャットGPT、トゥードゥー"
+    assert spoken_form("\uff33\uff2e\uff2cは\uff13年") == "SNLは3年"
     assert spoken_form("これほど嬉しいことはないわ!") == "これほど嬉しいことはない!"
     assert spoken_form("ええ、こわ!") == "ええ、こわ!"
     org = "エヌピーアール・ドット・オーアールジーまで"
     for said in ("オー・ジー", "オー・アール", "オー・アール・ジー", "オーアールジー"):
         assert spoken_form(f"エヌピーアール・ドット・{said}まで") == org
-    assert spoken_form("メタのCEOは") == "メタのシーイーオーは"
+    assert spoken_form("2つのGPUsと14A") == "2つのGPUと14A"
+
+
+def test_english_left():
+    assert english_left("14AとCFET、GPT-5、AI") is None
+    assert english_left("次のscalingは") == "scaling"
+    assert english_left("SaaSとNVIDIA") == "SaaS"
+
+
+def test_short_term():
+    for en, ja, want in (
+        ("AI", "エーアイ", "AI"),
+        ("OpenAI", "オープンエーアイ", "オープンAI"),
+        ("High-NA EUV", "ハイ・エヌエー・イーユーブイ", "ハイ・NA・EUV"),
+        ("IR drop", "アイ・アール・ドロップ", "IR・ドロップ"),
+        ("14A", "フォーティーン・エー", "14A"),
+        ("N3", "エヌスリー", "N3"),
+        ("NASA", "ナサ", "ナサ"),
+        ("Red Cross", "赤十字", "赤十字"),
+    ):
+        assert short_term(en, ja) == want
+
+
+def test_spell_out():
+    assert spell_out("14AとAI、2028年") == "十四エーとエーアイ、二千二十八年"
+    assert spell_out("ハルセン・ブアンCEOは") == "ハルセン・ブアン・シーイーオーは"
+    assert spell_out("メタのCEOは") == "メタのシーイーオーは"
 
 
 def test_fix_misread():

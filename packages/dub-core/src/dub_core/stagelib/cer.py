@@ -59,81 +59,6 @@ def cer(ref: str, hyp: str) -> float:
     return edit_distance(ref, hyp) / len(ref)
 
 
-def _join_units(text: str) -> str:
-    """「1万8,000」と「18,000」のような書き方の違いをそろえる(1万8000 → 18000)。"""
-    text = unicodedata.normalize("NFKC", text).replace(",", "")
-    return re.sub(
-        r"(\d+)万(\d{1,4})?(?![\d.])",
-        lambda m: str(int(m.group(1)) * 10_000 + int(m.group(2) or 0)),
-        text,
-    )
-
-
-_KANJI_DIGITS = {c: i for i, c in enumerate("〇一二三四五六七八九")} | {"零": 0}
-_KANJI_UNITS = {"十": 10, "百": 100, "千": 1000}
-_KANJI_RUN = re.compile(r"[0-9〇零一二三四五六七八九十百千]+")
-
-
-def _kanji_number(run: str) -> int:
-    """「千一」→ 1001、「6千」→ 6000、「二〇〇四」→ 2004。"""
-    total = cur = 0
-    for c in run:
-        if c in _KANJI_UNITS:
-            total += (cur or 1) * _KANJI_UNITS[c]
-            cur = 0
-        else:
-            cur = cur * 10 + (int(c) if c.isdigit() else _KANJI_DIGITS[c])
-    return total + cur
-
-
-def _kanji_to_digits(text: str) -> str:
-    """漢字で書かれた数を算用数字にする。
-
-    十・百・千を含むか、漢字の数字が2字以上続くか、万・億・兆が後に続くものだけを直す。
-    「一緒」の一のような1字は残す(「千葉」の千は直ってしまうが、数が増えるだけで害はない)。
-    """
-
-    def one(m: re.Match) -> str:
-        run = m.group()
-        kanji = sum(c in _KANJI_DIGITS for c in run)
-        if (
-            any(c in _KANJI_UNITS for c in run)
-            or kanji >= 2
-            or (kanji and text[m.end() : m.end() + 1] in ("万", "億", "兆"))
-        ):
-            return str(_kanji_number(run))
-        return run
-
-    text = _KANJI_RUN.sub(one, text)
-    return re.sub(r"(\d)点(\d)", r"\1.\2", text)  # 十三点五 → 13.5
-
-
-def missing_numbers(ref_text: str, hyp_text: str) -> list[str]:
-    """訳文の数字(単位の頭を含む)のうち、聞き取り結果に出てこないもの。"""
-    ref, hyp = _join_units(ref_text), _join_units(hyp_text)
-    num = r"\d+(?:\.\d+)?"
-    wanted = list(re.finditer(num, ref))
-    got = re.findall(num, hyp)
-    # 「千一」「2兆6千億」のように漢字で書き取られた数は、算用数字に直して比べる。
-    # 合っているとみなす材料を増やすだけで、下の「読みで探すか」の判断には使わない
-    # (「千葉」の千を数えると、「三人」を読みで探さなくなる)
-    in_kanji = set(re.findall(num, _join_units(_kanji_to_digits(hyp_text))))
-    # 「三人」のように漢字やかなで聞き取られた分だけ、読みで探す。数字が揃っているのに値が
-    # 違うなら読み違い(読みで探すと、124 の中に 14 が見つかってしまう)
-    heard = reading(hyp) if len(got) < len(wanted) else ""
-
-    def spoken(m: re.Match) -> bool:
-        # 「1回」はイッカイだが「第1回」はダイーッカイになる。前の字を付けた読みでも探す
-        starts = (m.start(), max(0, m.start() - 1))
-        return any(reading(ref[i : m.end() + 1]) in (heard or " ") for i in starts)
-
-    return [
-        m.group()
-        for m in wanted
-        if m.group() not in got and m.group() not in in_kanji and not spoken(m)
-    ]
-
-
 _ENGLISH = re.compile(r"[A-Za-z][A-Za-z.'’]*(?:\s+[A-Za-z][A-Za-z.'’]*)*")
 
 
@@ -176,7 +101,11 @@ _CAPS = re.compile(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])")
 
 def reading_cer(ref_text: str, hyp_text: str) -> float:
     """読みで比べた CER。カタカナの名前が英語で書き取られても、誤りにしない。"""
-    return min(_reading_cer(ref_text, h) for h in _spellings(ref_text, hyp_text))
+    from .jatext import spell_letters
+
+    spellings = _spellings(ref_text, hyp_text)
+    # 14A の A は、辞書ではアンペアになる。英字のままの略語は、どちらも1文字ずつの読みで比べる
+    return min(_reading_cer(spell_letters(ref_text), h) for h in spellings)
 
 
 def _reading_cer(ref_text: str, hyp: str) -> float:

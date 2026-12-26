@@ -20,6 +20,7 @@ class AdapterImpl(TtsAdapter):
         **COMMON_DEFAULTS,
         # -MF を付けると、4段で作る蒸留版(約5倍速い。声の説明 design は使えない)
         "model": "Aratako/Irodori-TTS-v5-Small",
+        "spell_out": False,  # AI、14A、2028年 を、そのまま正しく読める
         "steps": None,  # None ならモデルの既定(40、-MF は 4)
         "chain": True,  # 同じ発話の前の文の音声に続けて読ませる
         "style": "",  # 話し方の説明(日本語か英語)

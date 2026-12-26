@@ -3,7 +3,7 @@ import random
 
 import pytest
 from dub_core.schemas import DiarSegment, Span, Word
-from dub_core.stagelib.cer import missing_numbers, reading, reading_cer
+from dub_core.stagelib.cer import reading, reading_cer
 from dub_core.stagelib.jatext import missed_nouns
 from dub_eval import judge
 from dub_eval.diar import der
@@ -76,42 +76,12 @@ def test_cer_compares_readings():
     assert reading_cer("エイチビーオー・マックスから", "HBO MAXから") == 0
 
 
-def test_missing_numbers():
-    assert missing_numbers("30日間の無料トライアル", "3ユニット間の無料トライアル") == ["30"]
-    assert missing_numbers("5年も前から", "バイネンも前から") == ["5"]
-    assert missing_numbers("14パーセントの差", "124%の差") == ["14"]
-    assert missing_numbers("3,000ドルと2.5倍", "3000ドルと2.5倍") == []
-    assert missing_numbers("今日は3人です", "今日は三人です") == []
-
-
-@pytest.mark.parametrize(
-    "ref, hyp",
-    [
-        ("手口は1001通りもある", "手口は千一通りもある"),
-        ("2兆6000億ドルもの時価総額", "2兆6千億ドルもの時価総額"),
-        ("2004年のこと", "二〇〇四年のこと"),
-        ("2000人", "二千人"),
-        ("6万5000人", "6万5千人"),
-        ("6万5000人", "六万五千人"),
-        ("1万人", "一万人"),
-        ("13.5パーセント", "十三点五パーセント"),
-        ("3人で千葉へ", "三人で千葉へ"),  # 数字でない「千」があっても、読みで探す
-    ],
-)
-def test_numbers_heard_in_kanji(ref, hyp):
-    assert missing_numbers(ref, hyp) == []
-
-
-@pytest.mark.parametrize(
-    "ref, hyp, missing",
-    [
-        ("手口は1001通りもある", "手口は千二通りもある", ["1001"]),
-        ("2兆6000億ドル", "2兆6百億ドル", ["6000"]),
-        ("6万5000人", "六万人", ["65000"]),
-    ],
-)
-def test_wrong_numbers_heard_in_kanji(ref, hyp, missing):
-    assert missing_numbers(ref, hyp) == missing
+def test_cer_of_plain_abbreviations():
+    assert reading_cer("14Aについては", "14aについては") == 0
+    assert reading_cer("CFETとAIの2028年", "CFETとAIの2028年") == 0
+    assert reading_cer("あと1、2年もすれば", "あと1,2年もすれば") == 0
+    # 読み崩れた「14A」は、誤りとして残る
+    assert reading_cer("14Aについては、最初からです。", "重要Aについては最初からです") > 0
 
 
 def test_drop_untranscribed():

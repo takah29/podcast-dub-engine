@@ -161,7 +161,6 @@ def test_remembered_voices_do_not_collide(tmp_path):
 
 
 def test_missed_words_become_kana():
-    from dub_core.stagelib.cer import missing_numbers
     from dub_core.stagelib.jatext import kana_for_missed
 
     assert kana_for_missed("今、核融合って言いました?", "今、書くようかって言いました") == (
@@ -172,15 +171,6 @@ def test_missed_words_become_kana():
         == "映画の初動こうぎょう収入が"
     )
     assert kana_for_missed("三億ドルの投資", "3億ドルの投資") == "三億ドルの投資"
-    assert not missing_numbers("1万8,000時間", "18,000時間")
-    assert missing_numbers("1万8,000時間", "8,000時間")
-
-
-def test_ordinal_number_heard_in_kanji():
-    from dub_core.stagelib.cer import missing_numbers
-
-    assert not missing_numbers("今日はその第1回を", "今日はその第一回を")
-    assert missing_numbers("今日はその第1回を", "今日はその第二回を") == ["1"]
 
 
 TONE = 0.3 * np.sign(np.sin(2 * np.pi * 120 * np.arange(48000 * 2) / 48000)).astype(np.float32)

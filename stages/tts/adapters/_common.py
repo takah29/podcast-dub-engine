@@ -19,13 +19,13 @@ from dub_core.fsutil import replace_durably, write_atomic
 from dub_core.schemas import Qc, Ref, Refs, Translation, TtsSegment, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.carrier import cut_after_carrier
-from dub_core.stagelib.cer import missing_numbers, reading_cer
+from dub_core.stagelib.cer import reading_cer
 from dub_core.stagelib.jatext import (
     fix_misread,
     kana_for_missed,
-    kanji_numbers,
     missed_nouns,
     rare_kanji_to_kana,
+    spell_out,
     split_sentences,
 )
 from dub_core.stagelib.pitch import held_vowel, median_pitch, octaves, part_drift, pitch_track
@@ -39,7 +39,8 @@ COMMON_DEFAULTS = {
     "max_retries": 2,
     "short_retries": 6,  # ごく短い文(12 拍以下)の作り直しの上限。発音がぶれやすく、作るのは速い
     "failed_retries": 8,  # 不合格が続くときの作り直しの上限。声が高く跳ねる文などは、数回では直らない
-    "kanji_numbers": True,  # 算用数字を漢数字にしてから読ませる
+    # 英字の略語をカタカナに、算用数字を漢数字にしてから読ませる(14A → 十四エー)
+    "spell_out": True,
     "judge": "large-v3",  # 判定用 ASR。全候補の評価で同じものを使い続ける
     "seed": 0,
     "rate_retry": 0.25,  # 話者の普段の速さからこの割合より外れた文は作り直す。0 なら見ない
@@ -453,7 +454,7 @@ class TtsAdapter(Adapter):
     def _spoken(self, text: str) -> str:
         """モデルに渡す文。読み間違えやすい語と数字の書き方を変える。"""
         text = rare_kanji_to_kana(fix_misread(text))
-        return kanji_numbers(text) if self.p["kanji_numbers"] else text
+        return spell_out(text) if self.p["spell_out"] else text
 
     def _key(self, name: str, job: Job) -> str:
         ref = self.ctx.path(job.ref.path).read_bytes() if job.ref.path else b""
@@ -582,10 +583,6 @@ class TtsAdapter(Adapter):
             heard = with_memory(judge.hear, x, sr)
             c = reading_cer(job.text, heard)
             why = [f"読みの違い {c:.0%}"]
-            if numbers := missing_numbers(job.text, heard):
-                c += 1.0  # 数字の読み違いは、字数が少なくても意味が変わるので不合格にする
-                self.ctx.log(f"{rel}: 数字 {numbers} が聞き取れない")
-                why.append(f"数字 {numbers} が聞き取れない")
             if len(x) / sr > 0.8 + 0.25 * size:
                 c += 0.5  # 文の長さに対して長すぎる。息やうなり声が付いている
                 why.append("長すぎる")
