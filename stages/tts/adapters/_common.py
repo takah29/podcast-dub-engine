@@ -29,9 +29,7 @@ COMMON_DEFAULTS = {
     "min_chars": 12,
     "cer_threshold": 0.15,
     "cer_target": 0.05,  # これ以下なら、作り直しても良くならないとみなす
-    "max_retries": 2,
-    "short_retries": 6,  # ごく短い文(12 拍以下)の作り直しの上限。発音がぶれやすく、作るのは速い
-    "failed_retries": 8,  # 不合格が続くときの作り直しの上限
+    "max_retries": 2,  # 作り直しの上限。4 回目以降で良くなる文は、ほとんど無かった
     "judge": "large-v3",  # 判定用 ASR。全候補の評価で同じものを使い続ける
     "seed": 0,
     # 話者の名前か記号(S1 など)→ 声の指定。書いていない話者は、元の音声から選んだ手本を使う。
@@ -449,10 +447,7 @@ class TtsAdapter(Adapter):
         best: TtsSegment | None = None
         score = float("inf")
         size = moras(job.text)
-        usual = self.p["short_retries"] if size <= 12 else self.p["max_retries"]
-        for n in range(max(usual, self.p["failed_retries"]) + 1):
-            if n > usual and best.cer <= self.p["cer_threshold"]:
-                break  # 合格なら、いつもの回数でやめる。不合格のままなら、もう少し粘る
+        for n in range(self.p["max_retries"] + 1):
             x, sr = with_memory(self.synthesize, job, ref_path, self.p["seed"] + n)
             x = trim_silence(x, sr)
             sf.write(tmp, x, sr)
