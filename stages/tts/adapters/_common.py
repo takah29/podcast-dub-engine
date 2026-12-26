@@ -18,15 +18,11 @@ import yaml
 from dub_core.fsutil import replace_durably, write_atomic
 from dub_core.schemas import Qc, Ref, Refs, Translation, TtsSegment, Turns
 from dub_core.stage_api import Adapter, StageContext
-from dub_core.stagelib.carrier import cut_after_carrier
 from dub_core.stagelib.cer import reading_cer
 from dub_core.stagelib.jatext import (
-    kana_for_missed,
-    missed_nouns,
-    rare_kanji_to_kana,
     split_sentences,
 )
-from dub_core.stagelib.pitch import held_vowel, median_pitch, octaves, part_drift, pitch_track
+from dub_core.stagelib.pitch import median_pitch, octaves
 from dub_core.stagelib.tempo import medians, moras, rate, tempo
 
 COMMON_DEFAULTS = {
@@ -36,19 +32,13 @@ COMMON_DEFAULTS = {
     "cer_target": 0.05,  # これ以下なら、作り直しても良くならないとみなす
     "max_retries": 2,
     "short_retries": 6,  # ごく短い文(12 拍以下)の作り直しの上限。発音がぶれやすく、作るのは速い
-    "failed_retries": 8,  # 不合格が続くときの作り直しの上限。声が高く跳ねる文などは、数回では直らない
+    "failed_retries": 8,  # 不合格が続くときの作り直しの上限
     "judge": "large-v3",  # 判定用 ASR。全候補の評価で同じものを使い続ける
     "seed": 0,
-    "rate_retry": 0.25,  # 話者の普段の速さからこの割合より外れた文は作り直す。0 なら見ない
-    # 残ったムラを、この割合に収まるように再生速度で伸び縮みさせる。0 ならしない。
+    # 話す速さのムラを、この割合に収まるように再生速度で伸び縮みさせる。0 ならしない。
     # 手本の複製と前の文に続けて読む方式で、ばらつきは元の英語の話者(13〜14%)より小さい 8〜10% になった。
     # 伸び縮みは自然な緩急も削り、ゆっくり区切った文を速めると早口に聞こえるので、既定ではしない
     "rate_band": 0.0,
-    # 文を3つに分け、どこかが手本の高さからこれ(オクターブ)より外れたら作り直して、良い方を選ぶ。
-    # 文全体は普通でも、出だしだけ甲高い文があるため。0 なら見ない
-    "pitch_part_limit": 0.6,
-    # 文の終わりの母音がこの秒数より長く伸びたら(「されまーす」)作り直して、良い方を選ぶ。0 なら見ない
-    "held_vowel_limit": 0.36,
     # 話者の名前か記号(S1 など)→ 声の指定。書いていない話者は、元の音声から選んだ手本を使う。
     #   preset: 同梱の声の名前(stages/tts/voices/)
     #   ref: 手本にする音声ファイル(5〜20 秒)、text: その書き起こし
@@ -57,28 +47,17 @@ COMMON_DEFAULTS = {
     # 指定のない話者の声。preset = 同梱の声から、元の声と高さの近いものを割り当てる。
     # clone = 元の話者の声を複製する。本人の音声がまったく無い話者だけ、同梱の声で代える
     "default_voice": "clone",
-    # ごく短い文(carrier_moras 拍以下)は、作り直しの1回おきに、この前置きに続けて読ませ、
-    # 文の間の無音で切り出す。単独で読ませると発音が崩れやすいため。空なら使わない。
-    # 短い文 12 種の試験で、合格率が単独 55% → 前置き付き 67%。文によって向き不向きがあるので交互にする
-    "carrier": "そうですね。",
-    "carrier_moras": 12,
 }
 VOICE_KEYS = {"preset", "ref", "text", "design", "style"}
 # 音声そのものは変えない設定。文ごとの使い回しの判定には含めない
 NOT_IN_KEY = {
     "voices",
     "default_voice",
-    "rate_retry",
     "rate_band",
     "chain",
-    "held_vowel_limit",
 }
 VOICES_DIR = Path(__file__).resolve().parent.parent / "voices"
 HIGH_SPEAKER, HIGH_PRESET = 158, 200  # これ以上の高さ(Hz)を、高い声の話者 / 高い声の手本とみなす
-MISSED = 0.051  # 読み違えた語があるときに足す。目標(cer_target)を必ず超えるようにする
-PITCH_LIMIT = 0.3  # 普段の声との高さの隔たり(オクターブ)。これを超えたら、声が崩れたとみなす
-USUAL_COUNT = 3  # 普段の声の高さを、手本ではなく読み上げた文から決めるのに要る文の数
-USUAL_RANGE = 0.25  # 普段の声の高さを、手本から離してよい幅(オクターブ)
 
 
 # 声の説明から作る手本に読ませる文
@@ -197,8 +176,6 @@ class TtsAdapter(Adapter):
 
     def __init__(self, params: dict):
         super().__init__(params)
-        self.pitch: dict[Path, float | None] = {}  # 手本 → 手本の高さ
-        self.spoken_pitch: dict[Path, list[float]] = {}  # 手本 → 読み上げた文の高さ
 
     def fetch(self, log) -> None:
         from faster_whisper import download_model
@@ -220,6 +197,10 @@ class TtsAdapter(Adapter):
     def clone_refs(self, refs: dict[str, Ref]) -> dict[str, Ref]:
         """声を複製する話者の手本を、モデルに合うものに替える。モデルを読み込む前に呼ばれる。"""
         return refs
+
+    def voice_fault(self, job: Job, x: np.ndarray, sr: int) -> tuple[float, str] | None:
+        """声の外れ方の減点と理由。本文では見ない(手本を作るときだけ、_ja_ref.py が見る)。"""
+        return None
 
     def _voices(self, speakers: list[str], names: dict[str, str]) -> dict[str, dict]:
         """設定の声の指定を、話者の記号ごとにまとめる。"""
@@ -389,7 +370,7 @@ class TtsAdapter(Adapter):
             src = head if self.p.get("chain") == "first" else last
             if self.p.get("chain") and src and src.utt_id == job.utt_id and src.status == "ok":
                 # 前の文の音声に続けて読ませ、勢いや声の張りを引き継ぐ
-                prev = (src.path, self._spoken(src.text), cache[src.path]["key"])
+                prev = (src.path, src.text, cache[src.path]["key"])
                 job = jobs[n - 1] = replace(job, prev=prev)
             rel = f"tts/{job.utt_id}_{job.index:02d}.wav"
             key = self._key(name, job)
@@ -403,13 +384,12 @@ class TtsAdapter(Adapter):
                 seg = self._make(job, rel, judge)
                 cache[rel] = {"key": key, "segment": seg.model_dump()}
                 self._save_cache(cache)
-            self._note_pitch(job, seg)
             out.append(seg)
             if head is None and seg.status == "ok":
                 head = seg
             if n % 10 == 0 or n == len(jobs):
                 ctx.log(f"{n}/{len(jobs)} 文")
-        self._even_out(jobs, out, judge, cache)
+        self._even_out(jobs, out)
         keep = {s.path for s in out} | {"tts/_cache.json"}
         for f in ctx.path("tts").iterdir():  # 前回の訳で作った、もう使わない音声を消す
             if f"tts/{f.name}" not in keep:
@@ -447,124 +427,39 @@ class TtsAdapter(Adapter):
     def _save_cache(self, cache: dict) -> None:
         write_atomic(self.ctx.path("tts", "_cache.json"), json.dumps(cache, ensure_ascii=False))
 
-    def _spoken(self, text: str) -> str:
-        """モデルに渡す文。珍しい漢字を、かなにする。"""
-        return rare_kanji_to_kana(text)
-
     def _key(self, name: str, job: Job) -> str:
         ref = self.ctx.path(job.ref.path).read_bytes() if job.ref.path else b""
         p = {k: v for k, v in self.p.items() if k not in NOT_IN_KEY}
-        raw = json.dumps(
-            [name, self._spoken(job.text), job.ref.text, p], sort_keys=True, ensure_ascii=False
-        )
+        raw = json.dumps([name, job.text, job.ref.text, p], sort_keys=True, ensure_ascii=False)
         raw += job.style
         if job.prev:
             # 前の文の音声ではなく鍵を使う。速さをならすために前の文だけ作り直しても、この文は使い回す
             raw += job.prev[1] + job.prev[2]
         return hashlib.sha256(raw.encode() + ref).hexdigest()
 
-    def _even_out(self, jobs, out: list[TtsSegment], judge: Judge, cache: dict) -> None:
-        """極端に速い・遅い文を作り直し、残るムラの伸び縮みの倍率を決める。
-
-        候補は別名のファイルに作る。採用するときは、記録を消して保存 → wav を置き換え →
-        新しい記録を保存、の順にする。どこで止まっても、記録のある文は wav と一致し、
-        止まった文だけが次の実行で作り直しになる。1文ごとに記録を保存し、済んだ文は繰り返さない。
-        """
-        cand, kept = self.ctx.path("tts", "_cand.wav"), self.ctx.path("tts", "_best.wav")
+    def _even_out(self, jobs: list[Job], out: list[TtsSegment]) -> None:
+        """話す速さのムラを抑える、伸び縮みの倍率を決める。"""
         speaker = [j.ref.speaker for j in jobs]
-        usual = medians([(s, rate(x.text, x.duration)) for s, x in zip(speaker, out, strict=True)])
+        rates = [rate(x.text, x.duration) for x in out]
+        usual = medians(list(zip(speaker, rates, strict=True)))
+        for who, r, seg in zip(speaker, rates, out, strict=True):
+            seg.tempo = tempo(r, usual.get(who), self.p["rate_band"])
 
-        def off(spk: str, seg: TtsSegment) -> float:
-            r = rate(seg.text, seg.duration)
-            return abs(r / usual[spk] - 1) if r and spk in usual else 0.0
-
-        for i, job in enumerate(jobs):
-            hit = cache[out[i].path]
-            if not self.p["rate_retry"] or off(speaker[i], out[i]) <= self.p["rate_retry"]:
-                continue
-            if hit.get("rate_checked"):  # 前回も作り直して、これが一番良かった
-                continue
-            rel = out[i].path
-            before, best = off(speaker[i], out[i]), out[i]
-            for n in range(1, 3):
-                seg = self._make(job, rel, judge, seed=self.p["seed"] + 100 * n, dst=cand)
-                better = off(speaker[i], seg) < off(speaker[i], best)
-                if better and (seg.status == "ok" or best.status == "failed"):
-                    best = seg
-                    replace_durably(cand, kept)
-                else:
-                    cand.unlink(missing_ok=True)
-                if off(speaker[i], best) <= self.p["rate_retry"]:
-                    break
-            if best is not out[i]:
-                del cache[rel]
-                self._save_cache(cache)
-                replace_durably(kept, self.ctx.path(rel))
-            out[i] = best
-            cache[rel] = {**hit, "segment": best.model_dump(), "rate_checked": True}
-            self._save_cache(cache)
-            self.ctx.log(f"{best.path}: 速さのずれ {before:.0%} → {off(speaker[i], best):.0%}")
-        for i, seg in enumerate(out):
-            r = rate(seg.text, seg.duration)
-            seg.tempo = tempo(r, usual.get(speaker[i]), self.p["rate_band"])
-
-    def _make(
-        self, job: Job, rel: str, judge: Judge, seed: int | None = None, dst: Path | None = None
-    ) -> TtsSegment:
-        """1文を読み上げ、音声を dst(既定は rel)に置く。
+    def _make(self, job: Job, rel: str, judge: Judge) -> TtsSegment:
+        """1文を読み上げ、音声を rel に置く。
 
         不合格のままでも、いちばん良かったものを使う。同梱の声で読み直すと、急に別人の声になり、
-        多少の読み違いや高さのずれより気になるため。
+        多少の読み違いより気になるため。
         """
-        seed = self.p["seed"] if seed is None else seed
-        seg = self._try(job, rel, judge, seed, dst or self.ctx.path(rel))
+        seg = self._try(job, rel, judge)
         # 手本が無くて、最初から最後まで標準音声で読む話者
         if seg.status == "ok" and job.ref is self.standard.get(job.ref.speaker):
             seg.status = "fallback"
         return seg
 
-    def _note_pitch(self, job: Job, seg: TtsSegment) -> None:
-        """話者の普段の高さを知るために、読み上げた文の高さを覚える。
-
-        不合格の文も数える。手本より高く落ち着く話者は、はじめの文がどれも不合格になり、
-        合格した文だけでは、いつまでも普段の高さが分からない。
-        """
-        if seg.duration <= 1.5:  # 短い文は測り違える
-            return
-        x, sr = sf.read(self.ctx.path(seg.path), dtype="float32", always_2d=True)
-        if p := median_pitch(x.mean(1), sr):
-            self.spoken_pitch.setdefault(self.ctx.path(job.ref.path), []).append(p)
-
-    def _usual_pitch(self, ref_path: Path) -> float | None:
-        """話者の普段の声の高さ。
-
-        手本を複製した声は、手本より 0.1〜0.2 オクターブ高く落ち着くことがある。手本と比べると
-        普通の文まで外れて見えるので、何文か読んだ後は、読んだ文の中央値と比べる。
-        声がだんだん別人になるのを見逃さないよう、手本から離れすぎないようにする。
-        """
-        ref, said = self.pitch[ref_path], self.spoken_pitch.get(ref_path, [])
-        if not ref or len(said) < USUAL_COUNT:
-            return ref
-        return float(np.clip(np.median(said), ref * 2**-USUAL_RANGE, ref * 2**USUAL_RANGE))
-
-    def _say(self, job: Job, text: str, ref_path: Path, seed: int, size: int, attempt: int = 0):
-        """1回読ませる。ごく短い文は1回おきに前置きを付けて読ませ、切り出す。切れなければそのまま読む。"""
-        carrier = self.p["carrier"]
-        if carrier and size <= self.p["carrier_moras"] and attempt % 2 == 0:
-            x, sr = with_memory(self.synthesize, replace(job, text=carrier + text), ref_path, seed)
-            head = moras(carrier)
-            if (y := cut_after_carrier(x, sr, head / (head + size))) is not None:
-                return y, sr
-        return with_memory(self.synthesize, replace(job, text=text), ref_path, seed)
-
-    def _try(self, job: Job, rel: str, judge: Judge, seed: int, dst: Path) -> TtsSegment:
+    def _try(self, job: Job, rel: str, judge: Judge) -> TtsSegment:
         tmp = self.ctx.path("tts", "_try.wav")
-        text = self._spoken(job.text)
         ref_path = self.ctx.path(job.ref.path)
-        if ref_path not in self.pitch:
-            x, sr = sf.read(ref_path, dtype="float32", always_2d=True)
-            self.pitch[ref_path] = median_pitch(x.mean(1), sr)
-        usual_pitch = self._usual_pitch(ref_path)
         best: TtsSegment | None = None
         score = float("inf")
         size = moras(job.text)
@@ -572,7 +467,7 @@ class TtsAdapter(Adapter):
         for n in range(max(usual, self.p["failed_retries"]) + 1):
             if n > usual and best.cer <= self.p["cer_threshold"]:
                 break  # 合格なら、いつもの回数でやめる。不合格のままなら、もう少し粘る
-            x, sr = self._say(job, text, ref_path, seed + n, size, n)
+            x, sr = with_memory(self.synthesize, job, ref_path, self.p["seed"] + n)
             x = trim_silence(x, sr)
             sf.write(tmp, x, sr)
             heard = with_memory(judge.hear, x, sr)
@@ -581,24 +476,12 @@ class TtsAdapter(Adapter):
             if len(x) / sr > 0.8 + 0.25 * size:
                 c += 0.5  # 文の長さに対して長すぎる。息やうなり声が付いている
                 why.append("長すぎる")
-            # 声の高さが普段から大きく外れたら、別人の声に聞こえる。短い文は測り違えるので見ない
-            f0 = pitch_track(x, sr) if len(x) > 1.5 * sr else np.zeros(0)
-            drift = octaves(float(np.median(f0)), usual_pitch) if len(f0) >= 5 else 0.0
-            if drift > PITCH_LIMIT:
-                c += min(drift, 1.0) / 2
-                why.append(f"声の高さのずれ {drift:.2f} オクターブ")
-            # 1語だけの読み違いと、出だしなど一部だけ高さが外れた文は、合否は変えずに作り直す。
-            # 同じくらいなら、それの無い方を選ぶ
-            s = c + (MISSED if missed_nouns(job.text, heard) else 0.0)
-            part = part_drift(f0, usual_pitch)
-            if self.p["pitch_part_limit"] and part > self.p["pitch_part_limit"]:
-                s += min(part, 1.0) / 2
-            held = held_vowel(x, sr) if self.p["held_vowel_limit"] else 0.0
-            if held > self.p["held_vowel_limit"]:
-                s += min(held, 1.0) / 2
-            if s < score:
-                score, reason = s, "、".join(why)
-                replace_durably(tmp, dst)
+            if fault := self.voice_fault(job, x, sr):
+                c += fault[0]
+                why.append(fault[1])
+            if c < score:
+                score, reason = c, "、".join(why)
+                replace_durably(tmp, self.ctx.path(rel))
                 best = TtsSegment(
                     utt_id=job.utt_id,
                     index=job.index,
@@ -611,7 +494,6 @@ class TtsAdapter(Adapter):
             best.attempts = n + 1
             if score <= self.p["cer_target"]:
                 break
-            text = kana_for_missed(text, heard)
         tmp.unlink(missing_ok=True)
         best.status = "ok" if best.cer <= self.p["cer_threshold"] else "failed"
         if best.status == "failed":

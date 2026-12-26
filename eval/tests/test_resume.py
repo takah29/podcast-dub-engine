@@ -7,7 +7,6 @@ import importlib
 import importlib.machinery
 import importlib.util
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -32,10 +31,8 @@ from dub_core.schemas import (
 )
 
 SR = 16000
-# 遅く読まれる2文。乱数の種(作り直しは +100, +200)ごとの、普段の長さに対する倍率
 X = "かきくけこさしすせそたちつてと。"
 Y = "まみむめもやゆよらりるれろわを。"
-SLOW = {X: {0: 1.6, 100: 1.4, 200: 1.0}, Y: {0: 1.6, 100: 1.9, 200: 1.1}}
 ITEMS = [
     ("u0001", "あいうえおかきくけこさしすせそ。たちつてとなにぬねのはひふへほ。"),
     ("u0002", X + "あいうえおなにぬねのまみむめも。"),
@@ -82,8 +79,7 @@ class FakeTts(tts.TtsAdapter):
             raise Stop
         Said.text = job.text
         size = len(job.text.rstrip("。"))
-        factor = SLOW.get(job.text, {}).get(seed, 1.0)
-        return tone(0.1 * size * factor, gain=0.3 + 0.001 * (seed % 97)), SR
+        return tone(0.1 * size, gain=0.3 + 0.001 * (seed % 97)), SR
 
 
 class Ctx:
@@ -159,8 +155,6 @@ def baseline(tmp_path_factory):
     ctx = make_workdir(tmp_path_factory.mktemp("baseline"))
     run(ctx)
     mp.undo()
-    retried = {t for t, s in Said.calls if s >= 100}
-    assert retried == {X, Y}  # 遅い2文だけが作り直される
     qc = Qc.load(ctx.path("qc.json")).model_dump()
     return qc, wavs(ctx.workdir)
 
@@ -330,68 +324,18 @@ def test_split_script_covers_every_line():
         assert all(len(p) for p in parts)
 
 
-# ---- 3. 速さの作り直し(_even_out) -----------------------------------------------------
+# ---- 3. 読み上げの途中で止める ---------------------------------------------------------
 
 
-class Watch:
-    """X の作り直しで、元の wav を置き換える直前・直後と、その後の記録の保存の直前に止める。"""
-
-    def __init__(self, monkeypatch, wd: Path, where: str):
-        self.target = (wd / "tts" / "u0002_00.wav").resolve()
-        self.where, self.replaced = where, False
-        real_replace, text = os.replace, Path.write_text
-
-        def replace(src, dst, *a, **k):
-            # 作り直しの候補(種 100 以上)で、X の wav を置き換えるとき
-            if Path(dst).resolve() == self.target and any(
-                t == X and s >= 100 for t, s in Said.calls
-            ):
-                if self.where == "before_replace":
-                    raise Stop
-                real_replace(src, dst, *a, **k)
-                self.replaced = True
-                if self.where == "after_replace":
-                    raise Stop
-                return None
-            return real_replace(src, dst, *a, **k)
-
-        def write_text(path, s, *a, **k):
-            if self.where == "before_record" and self.replaced and path.name.startswith("_cache"):
-                raise Stop
-            return text(path, s, *a, **k)
-
-        monkeypatch.setattr(os, "replace", replace)
-        monkeypatch.setattr(Path, "write_text", write_text)
-
-
-@pytest.mark.parametrize("where", ["candidate", "before_replace", "after_replace", "before_record"])
-def test_even_out_resumes_from_any_point(tmp_path, monkeypatch, baseline, where):
+def test_reading_resumes_where_it_stopped(tmp_path, baseline):
     ctx = make_workdir(tmp_path)
-    with monkeypatch.context() as m:
-        if where == "candidate":
-            Said.stop_at = (X, 200)  # 2つ目の候補を作っている途中
-        else:
-            Watch(m, ctx.workdir, where)
-        with pytest.raises(Stop):
-            run(ctx)
-    Said.stop_at = None
-    assert_consistent(ctx.workdir)  # 止まった時点でも、記録のある文は wav と一致する
-    run(ctx)
-    assert_consistent(ctx.workdir)
-    qc, files = baseline
-    assert Qc.load(ctx.path("qc.json")).model_dump() == qc
-    assert wavs(ctx.workdir) == files
-
-
-def test_finished_retries_are_not_repeated(tmp_path, baseline):
-    ctx = make_workdir(tmp_path)
-    Said.stop_at = (Y, 100)  # X の作り直しが済み、Y の作り直しの途中
+    Said.stop_at = (Y, 0)
     with pytest.raises(Stop):
         run(ctx)
-    assert records(ctx.workdir)["tts/u0002_00.wav"].get("rate_checked")
+    assert_consistent(ctx.workdir)
     Said.stop_at, Said.calls = None, []
     run(ctx)
-    assert not [c for c in Said.calls if c[0] == X]  # X は作り直さない
+    assert not [c for c in Said.calls if c[0] == X]  # 済んだ文は読み直さない
     qc, files = baseline
     assert Qc.load(ctx.path("qc.json")).model_dump() == qc
     assert wavs(ctx.workdir) == files

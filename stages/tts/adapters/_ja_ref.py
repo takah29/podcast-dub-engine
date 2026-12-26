@@ -18,6 +18,7 @@ from dub_core.envs import clean_environ, resolve_env, stage_dir
 from dub_core.fsutil import write_atomic
 from dub_core.schemas import Ref
 from dub_core.stage_api import Adapter, StageContext
+from dub_core.stagelib.pitch import median_pitch, octaves
 
 from ._common import Job, Judge
 
@@ -29,6 +30,15 @@ TEXTS = [
     "もちろん、いろいろな考え方がありますから、一つずつ、順番に見ていくのがいいと思います。",
 ]
 GAP = 0.3  # 文と文の間(秒)
+PITCH_LIMIT = 0.3  # 元の声との高さの隔たり(オクターブ)。これを超えたら、声が崩れたとみなす
+
+
+def off_pitch(job: Job, x: np.ndarray, sr: int, ref: float | None) -> tuple[float, str] | None:
+    """手本の声が外れると、その人の文すべてに響くので、元の声から離れたら作り直す。"""
+    drift = octaves(median_pitch(x, sr), ref)
+    if drift <= PITCH_LIMIT:
+        return None
+    return min(drift, 1.0) / 2, f"声の高さのずれ {drift:.2f} オクターブ"
 
 
 def japanese_refs(ctx: StageContext, refs: dict[str, Ref]) -> dict[str, Ref]:
@@ -67,7 +77,7 @@ def _spawn(ctx: StageContext, params: dict) -> None:
 
 
 class AdapterImpl(Adapter):
-    """VoxCPM2 の環境で動き、手本を作る。検査と作り直しは、本番の読み上げと同じ。"""
+    """VoxCPM2 の環境で動き、手本を作る。本文と同じ検査に加えて、声の高さも見る。"""
 
     DEFAULTS = {"jobs": []}
 
@@ -76,11 +86,13 @@ class AdapterImpl(Adapter):
 
         ctx.path("tts").mkdir(exist_ok=True)
         tts = Maker({})
-        tts.ctx, tts.pitch, tts.standard = ctx, {}, {}
+        tts.ctx, tts.standard = ctx, {}
         tts.load(ctx)
         judge = Judge(tts.p["judge"])
         for j in self.p["jobs"]:
             ref, clips = Ref.model_validate(j["ref"]), []
+            own = tts._ref_pitch(ref)
+            tts.voice_fault = lambda job, x, sr, own=own: off_pitch(job, x, sr, own)
             for i, text in enumerate(TEXTS):
                 rel = f"tts/_ref_{ref.speaker}_{i}.wav"
                 seg = tts._make(Job(f"ref_{ref.speaker}", i, text, ref, ""), rel, judge)

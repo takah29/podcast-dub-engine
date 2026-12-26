@@ -1,4 +1,4 @@
-"""声の高さ。声の割り当てと、合成した声が急に高くなる・低くなる失敗の検査に使う。"""
+"""声の高さ。声の割り当てと、手本の選び方に使う。"""
 
 from __future__ import annotations
 
@@ -18,30 +18,6 @@ def pitch_track(x: np.ndarray, sr: int) -> np.ndarray:
     """はっきり声が出ている 20ms ごとの高さ(Hz)。"""
     f0, _ = _frames(x, sr)
     return f0[f0 > 0]
-
-
-def held_vowel(x: np.ndarray, sr: int, window: float = 0.9) -> float:
-    """文の終わりで、同じ大きさと高さのまま伸びている声の長さ(秒)。「されまーす」を見つける。
-
-    普通の語尾は、音が移り変わるか、小さく低くなっていくので、長くても 0.3 秒ほど。
-    """
-    f0, power = _frames(x, sr)
-    if not len(f0):
-        return 0.0
-    db = 10 * np.log10(power + 1e-12)
-    top = np.percentile(db, 90)
-    n = int(window / HOP)
-    f0, db = f0[-n:], db[-n:]
-    best = 0
-    for i in range(len(f0)):
-        j = i
-        while j < len(f0) and f0[j] > 0 and db[j] > top - 12:
-            f, d = f0[i : j + 1], db[i : j + 1]
-            if f.max() / f.min() > 1.10 or d.max() - d.min() > 4:
-                break
-            j += 1
-        best = max(best, j - i)
-    return best * HOP
 
 
 def _frames(x: np.ndarray, sr: int) -> tuple[np.ndarray, np.ndarray]:
@@ -73,20 +49,6 @@ def _frames(x: np.ndarray, sr: int) -> tuple[np.ndarray, np.ndarray]:
     f0 = np.zeros(len(power))
     f0[loud] = np.where(peak > 0.6, sr / (a + k), 0.0)
     return f0, power
-
-
-def part_drift(f0: np.ndarray, ref: float | None, parts: int = 3) -> float:
-    """文を parts 個に分けたとき、手本の高さから最も離れた部分の隔たり(オクターブ)。
-
-    文全体の中央値は普通でも、出だしだけ甲高い文がある。測れる所が少なければ 0。
-    """
-    if not ref or len(f0) < 5 * parts:
-        return 0.0
-    n = len(f0)
-    return max(
-        abs(float(np.log2(np.median(f0[i * n // parts : (i + 1) * n // parts]) / ref)))
-        for i in range(parts)
-    )
 
 
 def octaves(a: float | None, b: float | None) -> float:

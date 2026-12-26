@@ -21,7 +21,7 @@ from adapters._common import (
     load_presets,
 )
 from dub_core.schemas import Ref
-from dub_core.stagelib.pitch import held_vowel, median_pitch, octaves, part_drift, pitch_track
+from dub_core.stagelib.pitch import median_pitch, octaves
 
 NAMES = {"S1": "Alex Host", "S2": ""}
 
@@ -135,13 +135,6 @@ def test_median_pitch_of_voice_like_sound(hz):
     assert median_pitch(np.random.default_rng(0).normal(size=48000), 48000) is None
 
 
-def test_rare_kanji_become_kana():
-    from dub_core.stagelib.jatext import rare_kanji_to_kana
-
-    assert rare_kanji_to_kana("かなり怪訝な目で見る") == "かなりけげんな目で見る"
-    assert rare_kanji_to_kana("普通の漢字です") == "普通の漢字です"
-
-
 def test_preferred_voice_goes_to_main_speaker():
     presets = {"low": 120, "near": 222, "liked": 235, "high": 286}
     pitches = {"host": 215, "guest": 218, "man": 118}
@@ -158,19 +151,6 @@ def test_remembered_voices_do_not_collide(tmp_path):
     names = {"S1": "Guest", "S2": "Host"}
     make(Fake, tmp_path, {})._fill_presets(voices, refs, names, {"S1": 9, "S2": 1})
     assert voices["S2"]["preset"] == "soft-female-1" != voices["S1"]["preset"]
-
-
-def test_missed_words_become_kana():
-    from dub_core.stagelib.jatext import kana_for_missed
-
-    assert kana_for_missed("今、核融合って言いました?", "今、書くようかって言いました") == (
-        "今、かくゆうごうって言いました?"
-    )
-    assert (
-        kana_for_missed("映画の初動興行収入が", "映画の初動協業収入が")
-        == "映画の初動こうぎょう収入が"
-    )
-    assert kana_for_missed("三億ドルの投資", "3億ドルの投資") == "三億ドルの投資"
 
 
 TONE = 0.3 * np.sign(np.sin(2 * np.pi * 120 * np.arange(48000 * 2) / 48000)).astype(np.float32)
@@ -219,87 +199,10 @@ def test_chosen_voice_has_no_fallback(tmp_path):
     assert a._standard({"S1": Ref(speaker="S1")}, {"S1": {"preset": "soft-male-1"}}, {}) == {}
 
 
-def tone(sec, sr=16000):
-    return 0.3 * np.sin(np.arange(int(sr * sec)) * 0.2).astype(np.float32)
+def test_reference_far_from_the_original_voice_is_rejected():
+    from adapters._ja_ref import off_pitch
 
-
-def gap(sec, sr=16000):
-    return np.zeros(int(sr * sec), dtype=np.float32)
-
-
-def test_cut_after_carrier():
-    from dub_core.stagelib.carrier import cut_after_carrier
-
-    # 前置き(読点の短い間を含む)、文の間、短い文(読点の短い間を含む)
-    x = np.concatenate(
-        [gap(0.1), tone(0.3), gap(0.1), tone(0.5), gap(0.3), tone(0.2), gap(0.1), tone(0.3)]
-    )
-    for share in (0.3, 0.65, 0.9):  # 見込みがずれても、長い方の間で切る
-        y = cut_after_carrier(x, 16000, share)
-        assert y is not None and 0.7 < len(y) / 16000 < 0.8
-    assert cut_after_carrier(tone(1.0), 16000, 0.5) is None  # 間が無ければ切らない
-
-
-class SaysCarrier(Fake):
-    """前置きと文の間に無音を挟んで読むモデル。読ませた文を覚えておく。"""
-
-    def synthesize(self, job, ref_wav, seed):
-        self.texts.append(job.text)
-        if job.text.startswith(self.p["carrier"]):
-            return np.concatenate([tone(0.9), gap(0.3), tone(0.3)]), 16000
-        return tone(0.3), 16000
-
-
-@pytest.mark.parametrize(
-    ("size", "attempt", "with_carrier"), [(4, 0, True), (4, 1, False), (20, 0, False)]
-)
-def test_short_sentence_is_read_after_carrier(tmp_path, size, attempt, with_carrier):
-    a = make(SaysCarrier, tmp_path, {})
-    a.texts = []
-    job = Job("u1", 0, "デューン？", Ref(speaker="S1"))
-    x, _ = a._say(job, "デューン？", tmp_path / "r", 0, size, attempt)
-    assert a.texts == [a.p["carrier"] + "デューン？" if with_carrier else "デューン？"]
-    assert len(x) / 16000 < 0.5  # 前置きは切り落とされる
-
-
-def test_part_drift_finds_a_shrill_start():
     sr = 16000
-
-    def tone(hz, sec):
-        return np.sin(2 * np.pi * hz * np.arange(int(sr * sec)) / sr).astype(np.float32)
-
-    steady = pitch_track(np.r_[tone(130, 3)], sr)
-    shrill = pitch_track(np.r_[tone(225, 1), tone(130, 2)], sr)  # 出だしだけ 0.8 オクターブ高い
-    assert part_drift(steady, 130) < 0.05
-    assert part_drift(shrill, 130) > 0.7
-    assert octaves(float(np.median(shrill)), 130) < 0.3  # 文全体の中央値では見つからない
-    assert part_drift(steady[:5], 130) == 0.0 and part_drift(steady, None) == 0.0
-
-
-def test_held_vowel_finds_a_stretched_ending():
-    sr = 16000
-
-    def tone(hz, sec, to=1.0):
-        n = int(sr * sec)
-        x = np.sin(2 * np.pi * hz * np.arange(n) / sr) * np.linspace(1, to, n)
-        return x.astype(np.float32)
-
-    # 音の移り変わりの代わりに、高さの違う短い声を並べる
-    speech = np.concatenate([tone(hz, 0.12) for hz in (120, 150, 125, 160, 130, 110) * 2])
-    assert held_vowel(np.r_[speech, tone(150, 0.5)], sr) > 0.36
-    assert held_vowel(speech, sr) < 0.3
-    assert held_vowel(np.r_[speech, tone(150, 0.5, to=0.05)], sr) < 0.36  # 消えていく語尾
-    assert held_vowel(np.r_[tone(150, 0.6), speech], sr) < 0.3  # 終わりでなければ見ない
-    assert held_vowel(np.zeros(100, dtype=np.float32), sr) == 0.0
-
-
-def test_usual_pitch_follows_the_spoken_sentences(tmp_path):
-    a, ref = make(Fake, tmp_path, {}), tmp_path / "r.wav"
-    a.pitch[ref] = 100.0
-    assert a._usual_pitch(ref) == 100.0
-    a.spoken_pitch[ref] = [115.0] * 2
-    assert a._usual_pitch(ref) == 100.0  # 文が少ないうちは手本と比べる
-    a.spoken_pitch[ref] = [115.0] * 3
-    assert a._usual_pitch(ref) == 115.0
-    a.spoken_pitch[ref] = [200.0] * 5  # 手本から離れすぎない
-    assert octaves(a._usual_pitch(ref), 100.0) == pytest.approx(0.25)
+    x = np.sin(2 * np.pi * 150 * np.arange(sr * 3) / sr).astype(np.float32)
+    assert off_pitch(None, x, sr, 140.0) is None and off_pitch(None, x, sr, None) is None
+    assert off_pitch(None, x, sr, 100.0)[0] == pytest.approx(0.29, abs=0.02)

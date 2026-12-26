@@ -85,13 +85,11 @@ def cer_with_wildcards(ref: str, parts: list[str], lengths: list[int]) -> float:
     return row[-1] / n if n else 0.0
 
 
-def _spellings(ref_text: str, hyp_text: str) -> list[str]:
+def _spellings(hyp_text: str) -> list[str]:
     """聞き取り結果の、読みが同じになりうる書き方。"""
-    from .jatext import DIGIT_NAMES, spell_letters
+    from .jatext import spell_letters
 
     hyp = unicodedata.normalize("NFKC", hyp_text).replace("&", "アンド")
-    if any(n in ref_text for n in DIGIT_NAMES.values()):  # ブルックリン99 = ナイン-ナイン
-        hyp = re.sub(r"\d", lambda m: DIGIT_NAMES.get(m.group(), m.group()), hyp)
     # 大文字の語は、1字ずつ読むもの(TV)と、単語として読むもの(MAX)がある
     return list(dict.fromkeys([hyp, spell_letters(hyp), _CAPS.sub(lambda m: m[0].title(), hyp)]))
 
@@ -103,7 +101,7 @@ def reading_cer(ref_text: str, hyp_text: str) -> float:
     """読みで比べた CER。カタカナの名前が英語で書き取られても、誤りにしない。"""
     from .jatext import spell_letters
 
-    spellings = _spellings(ref_text, hyp_text)
+    spellings = _spellings(hyp_text)
     # 14A の A は、辞書ではアンペアになる。英字のままの略語は、どちらも1文字ずつの読みで比べる
     return min(_reading_cer(spell_letters(ref_text), h) for h in spellings)
 

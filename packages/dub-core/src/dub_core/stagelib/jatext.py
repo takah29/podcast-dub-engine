@@ -30,94 +30,6 @@ def drop_laughter(text: str) -> str:
     return _LAUGH.sub(r"\1", text)
 
 
-def _rare(c: str) -> bool:
-    """JIS 第2水準以降の漢字か。"""
-    if not "\u4e00" <= c <= "\u9fff":
-        return False
-    b = c.encode("euc_jp", "replace")
-    return len(b) < 2 or b[0] >= 0xD0
-
-
-def rare_kanji_to_kana(text: str) -> str:
-    """読み間違えやすい、珍しい漢字を含む語をひらがなにする(怪訝 → けげん)。pyopenjtalk が要る。"""
-    if not any(map(_rare, text)):
-        return text
-    import pyopenjtalk
-
-    for n in pyopenjtalk.run_frontend(text):
-        word, kana = n["string"], n["read"]
-        if any(map(_rare, word)) and re.fullmatch("[ァ-ヶー]+", kana):
-            text = text.replace(word, _hiragana(kana))
-    return text
-
-
-def _was_heard(read: str, got: str) -> bool:
-    """語の読みが、聞き取り結果の読みにあるか。
-
-    前の語の終わりと同じ母音で始まる語は、文の読みでは頭が長音になる(これはあり方 → コレワーリカタ)。
-    """
-    return read in got or (read[:1] in tuple("アイウエオ") and "ー" + read[1:] in got)
-
-
-def missed_nouns(text: str, heard: str) -> list[str]:
-    """聞き取り結果に読みが出てこない漢字の名詞(3拍以上)。pyopenjtalk が要る。
-
-    長い文では、1語を読み違えても(不公平 → 公平)全体の一致率はほとんど下がらない。
-    """
-    import pyopenjtalk
-
-    from .cer import normalize_reading, reading
-
-    got = reading(heard.replace("&", "アンド"))
-    out = []
-    for n in pyopenjtalk.run_frontend(text):
-        read = normalize_reading(n["pron"].replace("’", ""))
-        noun = n["pos"] == "名詞" and n["pos_group1"] not in ("数", "接尾")
-        kanji = re.search("[\u4e00-\u9fff]", n["string"])
-        if noun and kanji and len(read) >= 3 and not _was_heard(read, got):
-            out.append(n["string"])
-    return out
-
-
-def kana_for_missed(text: str, heard: str) -> str:
-    """聞き取り結果に読みが出てこない漢字の語を、ひらがなにする。pyopenjtalk が要る。
-
-    漢字の読み損ない(核融合 → かくよう)は、かなで渡すと直ることが多い。
-    """
-    import pyopenjtalk
-
-    from .cer import normalize_reading, reading
-
-    got = reading(heard)
-    words = pyopenjtalk.run_frontend(text)
-    kanji = [bool(re.search("[\u4e00-\u9fff]", n["string"])) for n in words]
-    missed = [
-        k
-        and n["pos"] in ("名詞", "動詞", "形容詞")
-        and n["pos_group1"] != "数"
-        and (n["pos"] == "名詞" or len(n["read"]) > 2)  # 「言い」などは長音の扱いで食い違う
-        and not _was_heard(normalize_reading(n["pron"].replace("’", "")), got)
-        for n, k in zip(words, kanji, strict=True)
-    ]
-    out = []
-    for i, n in enumerate(words):
-        # 「核」+「融合」のように1字の語が隣にあれば、合わせて直す(核ゆうごう では読みにくい)
-        near = any(missed[k] for k in (i - 1, i + 1) if 0 <= k < len(words))
-        one = len(n["string"]) == 1 and n["pos"] == "名詞" and n["pos_group1"] != "数"
-        if (missed[i] or (kanji[i] and one and near)) and re.fullmatch("[ァ-ヶー]+", n["read"]):
-            out.append((n["string"], _hiragana(n["read"])))
-    at = 0
-    for word, kana in out:
-        k = text.find(word, at)
-        if k >= 0:
-            text, at = text[:k] + kana + text[k + len(word) :], k + len(kana)
-    return text
-
-
-def _hiragana(kana: str) -> str:
-    return "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in kana)
-
-
 def new_doubling(old: str, new: str) -> str:
     """直した訳にだけある、かなの重なり(うまくくいった)。書き損じの疑いがある。"""
     # ええ・まま・おお・いい・ここ・とと(〜することと、)は普通に出てくる
@@ -291,15 +203,6 @@ def spell_letters(text: str) -> str:
         lambda m: "".join(_LETTERS[c] for c in m.group(1)),
         text,
     )
-
-
-DIGIT_NAMES = dict(
-    zip(
-        "123456789",
-        "ワン ツー スリー フォー ファイブ シックス セブン エイト ナイン".split(),
-        strict=True,
-    )
-)
 
 
 def finish(text: str) -> str:
