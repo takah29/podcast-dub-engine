@@ -128,39 +128,6 @@ def rare_kanji_to_kana(text: str) -> str:
     return text
 
 
-def kanji_words(text: str) -> list[tuple[str, str]]:
-    """漢字を含む名詞のまとまり(続く名詞・接頭詞・接尾をつなげる)と、pyopenjtalk の読み(カタカナ)。
-
-    辞書に無い語(人新世)は1字ずつに分かれ、字面から読みを推量される。つなげて1語として確かめる。
-    pyopenjtalk が要る。
-    """
-    import pyopenjtalk
-
-    out, word, read = [], "", ""
-
-    def flush() -> None:
-        if re.search("[\u4e00-\u9fff]", word) and re.fullmatch("[ァ-ヶー]+", read):
-            out.append((word, read))
-
-    for n in pyopenjtalk.run_frontend(text):
-        noun = n["pos"] == "名詞" and n["pos_group1"] != "数" and n["pos_group2"] != "助数詞"
-        part = noun or (n["pos"] == "接頭詞" and n["pos_group1"] == "名詞接続")
-        if part:
-            word, read = word + n["string"], read + n["read"]
-            continue
-        flush()
-        word, read = "", ""
-    flush()
-    return out
-
-
-def apply_readings(text: str, readings: dict[str, str]) -> str:
-    """読みを確かめて直した語を、かなで書く(長い語から)。"""
-    for word in sorted(readings, key=len, reverse=True):
-        text = text.replace(word, _hiragana(readings[word]))
-    return text
-
-
 def _was_heard(read: str, got: str) -> bool:
     """語の読みが、聞き取り結果の読みにあるか。
 
@@ -393,50 +360,13 @@ def spell_letters(text: str) -> str:
     )
 
 
-_SCALE = r"(?:thousand|grand\b|million|billion|trillion|[kKmMbB]\b)"
-
-
-def lost_numbers(en: str, ja: str) -> list[str]:
-    """原文に算用数字で書かれていて、訳に出てこない数。
-
-    million などが付く数は、桁の区切りが変わる(300 million → 3億)ので見ない。
-    """
-    have = {n.lstrip("0") for n in re.findall(r"\d+(?:\.\d+)?", _plain_digits(ja))}
-    out = []
-    for m in re.finditer(r"(?<![\w.])(?<![A-Za-z]-)\d+(?:,\d{3})*(?:\.\d+)?", en):
-        after = en[m.end() :]
-        n = m.group().replace(",", "").lstrip("0")
-        if not n or len(n.split(".")[0]) > 4 or re.match(rf"[\s-]*{_SCALE}", after):
-            continue
-        same = {n}
-        if re.match(r"%| percent", after) and re.fullmatch(r"\d0", n):  # 70% → 7割
-            same |= {n[0]} if f"{n[0]}割" in _plain_digits(ja) else set()
-        if after.startswith("s") and len(n) == 4:  # 1960s → 60年代
-            same.add(n[2:])
-        if n == "30" and en[: m.start()].endswith(":") and "半" in ja:  # 11:30 → 11時半
-            continue
-        if not same & have and not (n in _KATAKANA and _KATAKANA[n] in ja):
-            out.append(m.group())
-    return out
-
-
-# 題名などで、数を音で書いたもの(30 Rock → サーティー・ロック)
-_KATAKANA = dict(
+DIGIT_NAMES = dict(
     zip(
-        map(str, [*range(1, 11), *range(20, 100, 10)]),
-        (
-            "ワン ツー スリー フォー ファイブ シックス セブン エイト ナイン テン "
-            "トゥエンティ サーティ フォーティ フィフティ シックスティ セブンティ エイティ ナインティ"
-        ).split(),
+        "123456789",
+        "ワン ツー スリー フォー ファイブ シックス セブン エイト ナイン".split(),
         strict=True,
     )
 )
-
-DIGIT_NAMES = {k: v for k, v in _KATAKANA.items() if len(k) == 1}
-
-
-def _plain_digits(text: str) -> str:
-    return re.sub(r"(?<=\d),(?=\d)", "", unicodedata.normalize("NFKC", text))
 
 
 def finish(text: str) -> str:

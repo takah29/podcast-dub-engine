@@ -12,7 +12,6 @@ from dub_core.stagelib.jatext import (
     kanji_numbers,
     long_kana_title,
     lost_names,
-    lost_numbers,
     new_doubling,
     small_fixes,
     split_sentences,
@@ -352,17 +351,6 @@ def test_join_split_ends():
     assert [t.text for t in ts] == ["You are listening to Indicators of the Week.", "", "Hello."]
     assert not join_split_ends(turns("I thought you said fusion. I,", "Right."))
     assert not join_split_ends(turns("So this is the", "That is one theory."))
-
-
-def test_lost_numbers():
-    en = "Dune Part 3, 4.2 on Letterboxd. $300 million, 135-million, about 9% in 2019, $1,011."
-    assert not lost_numbers(en, "デューンのパート3は4.2。3億ドル、9パーセント、2019年、1,011ドル。")
-    assert lost_numbers(en, "デューンは4.2。9パーセント、2019年、1011ドル。") == ["3"]
-    assert not lost_numbers("F150s and COVID-19", "トラックとコロナ")
-    en = "250 grand for 30 Rock at 11:30"
-    assert not lost_numbers(en, "11時半に、『サーティー・ロック』に25万ドル")
-    en = "Almost 70% in the 1960s, on 6 Minute English"
-    assert not lost_numbers(en, "60年代には7割近く。シックス・ミニット・イングリッシュで")
 
 
 def test_okonatte_is_not_itte():

@@ -6,6 +6,7 @@ import contextlib
 import fcntl
 import hashlib
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -25,6 +26,10 @@ from .schemas import Manifest, Meta, StageRecord, StageRequest, StageResult
 
 class StageError(RuntimeError):
     pass
+
+
+class StageCrashError(StageError):
+    """ステージのプロセスが、途中で落ちた。"""
 
 
 class BusyError(RuntimeError):
@@ -63,6 +68,12 @@ STAGES: tuple[StageDef, ...] = (
 # `dub translate-text` 用。translate の環境を借りる。1話の変換には含めない
 TEXT = StageDef("translate", (), ("texts.json",), uses_source=True)
 STAGE_NAMES = tuple(s.name for s in STAGES)
+
+# 途中まで作った分を使って続けられるステージ
+RESUMABLE = {"tts"}
+# GPU が使えなくなったエラー(cudaErrorInvalidDevice など)。原因は不明で、動かし直すと通る。
+# メモリ不足は、ステージの中で空けてやり直しているので含めない
+GPU_ERROR = re.compile(r"cudaError|CUDA error(?!: out of memory)")
 
 
 def file_sha256(path: Path) -> str:
@@ -222,7 +233,7 @@ class Runner:
         self.log(f"[{name}] 開始 (adapter: {sc.adapter})")
         t0 = time.monotonic()
         try:
-            result, rec.peak_vram_mb = self._spawn(sd, sc)
+            result, rec.peak_vram_mb = self._spawn_resuming(sd, sc)
             if not self._outputs_exist(sd):
                 raise StageError(f"{name}: 出力が揃っていません: {sd.outputs}")
         except BaseException as e:
@@ -241,6 +252,21 @@ class Runner:
     def _record(self, name: str, rec: StageRecord) -> None:
         self.manifest.stages[name] = rec
         self.manifest.save(self.manifest_path)
+
+    def _spawn_resuming(self, sd: StageDef, sc: StageConfig) -> tuple[StageResult, int | None]:
+        """ステージを動かす。途中から続けられるステージが GPU のエラーで止まったら、1回だけ続ける。"""
+        try:
+            return self._spawn(sd, sc)
+        except StageCrashError:
+            log = self.workdir / "logs" / f"{sd.name}.log"
+            if sd.name not in RESUMABLE or not GPU_ERROR.search(log.read_text("utf-8")):
+                raise
+            log.replace(log.with_suffix(".1.log"))  # 原因を調べられるように残す
+        # 同じプロセスでは GPU の状態が戻らないことがあるので、新しいプロセスで続ける
+        self.log(f"[{sd.name}] GPU のエラーで止まったので、続きからやり直します")
+        result, peak = self._spawn(sd, sc)
+        result.metrics["gpu_restarts"] = 1
+        return result, peak
 
     def _spawn(self, sd: StageDef, sc: StageConfig) -> tuple[StageResult, int | None]:
         env = resolve_env(sd.name, sc.adapter)
@@ -298,7 +324,7 @@ class Runner:
             if code != 0:
                 tail = "".join(log_path.read_text("utf-8").splitlines(keepends=True)[-15:])
                 print(tail, file=sys.stderr)
-                raise StageError(f"{sd.name} が失敗しました (exit {code})。ログ: {log_path}")
+                raise StageCrashError(f"{sd.name} が失敗しました (exit {code})。ログ: {log_path}")
             return StageResult.load(result_path), peak
 
     def translate_text(self) -> Path:

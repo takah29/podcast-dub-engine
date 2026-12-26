@@ -24,7 +24,6 @@ class AdapterImpl(TranslateAdapter):
         user: str,
         schema: dict,
         seed: int,
-        think: bool = False,
         steady: bool = False,
     ) -> str:
         with self.client.beta.messages.stream(

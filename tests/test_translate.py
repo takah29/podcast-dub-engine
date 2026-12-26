@@ -44,7 +44,7 @@ def run(common, reply, drafts, n=3):
         def start(self, ctx):
             return "fake"
 
-        def ask(self, system, user, schema, seed, think=False, steady=False):
+        def ask(self, system, user, schema, seed, steady=False):
             ids = schema["properties"]["items"]["items"]["properties"]["id"]["enum"]
             asked.append(ids)
             return reply(ids)

@@ -15,15 +15,12 @@ from dub_core.fsutil import write_atomic
 from dub_core.schemas import SpeakerStyle, Translation, TranslationItem, Turn, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.asrfix import fix_names, name_fixes, spell_out_terms
-from dub_core.stagelib.cer import normalize_reading
 from dub_core.stagelib.idioms import idiom_notes
 from dub_core.stagelib.jatext import (
     changes,
     finish,
-    kanji_words,
     long_kana_title,
     lost_names,
-    lost_numbers,
     new_doubling,
     small_fixes,
     spoken_form,
@@ -42,12 +39,9 @@ COMMON_DEFAULTS = {
     # 広告探しと下調べは台本を通して読ませる。これより長い台本(字数。1時間半ほど)は、分けて読ませる。
     # 目安は英語 3 字で 1 トークン。LLM の文脈の長さ(ctx_size)に、答えと合わせて収まるようにする
     "script_chars": 90_000,
-    "short_words": 7,  # 見直しで、この語数以下の発話は、前後の会話と合っているかを1つずつ確かめる
     "ad_votes": 3,  # 広告を探す回数。半分を超えて挙がった文だけを省く(本編を省く間違いを防ぐ)
     "review_passes": 2,  # 見直しで問題を探す回数。1回では見逃しがあるので、乱数を変えて繰り返す
     "review": True,  # 訳し終えてから原文と突き合わせ、意味のずれた訳だけを直す
-    # 訳文の漢字の語の、辞書の読みを LLM に確かめさせる。誤っていた語は、読み上げでかなにする
-    "readings": True,
 }
 
 
@@ -112,10 +106,9 @@ class TranslateAdapter(Adapter):
         user: str,
         schema: dict,
         seed: int,
-        think: bool = False,
         steady: bool = False,
     ) -> str:
-        """schema に沿った JSON の文字列を返す。think なら、考えてから答えさせる(対応するモデルだけ)。"""
+        """schema に沿った JSON の文字列を返す。steady なら、乱数を使わない。"""
 
     def _map(self, fn, items: list, step: str = "") -> list:
         """互いに独立した問い合わせを、同時に流す。結果は items の順。step を渡せば、進み具合を出す。"""
@@ -151,7 +144,6 @@ class TranslateAdapter(Adapter):
             if self.p["review"]:
                 self._review(todo, done, self._brief_text(speakers, terms))
                 self._proofread(done)
-            readings = self._readings(done) if self.p["readings"] else {}
         finally:
             self.stop()
         items = [
@@ -168,9 +160,7 @@ class TranslateAdapter(Adapter):
             for t in turns
         ]
         model = self.model_name(model)
-        Translation(model=model, speakers=speakers, items=items, readings=readings).save(
-            ctx.path("translation.json")
-        )
+        Translation(model=model, speakers=speakers, items=items).save(ctx.path("translation.json"))
         ctx.result.models = [model]
         ctx.result.metrics = {
             "translated": sum(not i.skip for i in items),
@@ -181,7 +171,6 @@ class TranslateAdapter(Adapter):
             "repairs": self.repairs,
             "unpolished": self.unpolished,
             "review_fixes": self.reviewed,
-            "readings": len(readings),
         }
 
     def model_name(self, started: str) -> str:
@@ -400,12 +389,8 @@ class TranslateAdapter(Adapter):
             for i in d["items"]:
                 if not i["skip"] and long_kana_title(i["ja"]):
                     return f"{i['id']} の題名が長い英字の音写です。副題は、意味を日本語に訳してください"
-            for i in d["items"]:
-                if not i["skip"] and (lost := lost_numbers(english[i["id"]], i["ja"])):
-                    return f"{i['id']} の訳に、原文の数字 {'、'.join(lost)} がありません"
             return None
 
-        english = {t.id: t.text for t in window}
         # 乱数を使うと、たまに外れた訳や崩れた字句が出る
         d = self._json(P.TRANSLATE_SYSTEM, user, P.translate_schema(ids), check, steady=True)
         for i in d["items"]:
@@ -422,8 +407,7 @@ class TranslateAdapter(Adapter):
         校閲は、正しい訳を間違いに変えることもある。直した案を元の訳と並べて別に審査させ、
         並べる順を入れ替えても案の方が良いと判断されたものだけを採用する。
         """
-        tries = [self._short_fixes(turns, done, brief), self._pair_fixes(turns, done, brief)]
-        tries += [self._find_fixes(turns, done, brief, n) for n in range(self.p["review_passes"])]
+        tries = [self._find_fixes(turns, done, brief, n) for n in range(self.p["review_passes"])]
         fixed: set[str] = set()
 
         def settle(plans: dict[str, tuple[str, str]]) -> None:
@@ -445,12 +429,6 @@ class TranslateAdapter(Adapter):
                     and not any(k == a and v[1] == b[1] for o in old for a, b in o)
                 }
             )
-        # 直前の訳が間違っていると、短い返事の間違いも見逃される。直した所のすぐ後を、もう一度見る
-        ids = [t.id for t in turns]
-        near = {
-            k for n, k in enumerate(ids) if k not in fixed and fixed & set(ids[max(0, n - 2) : n])
-        }
-        settle(self._short_fixes(turns, done, brief, near))
         self.reviewed = len(fixed)
 
     def _proofread(self, done: dict[str, TranslationItem]) -> None:
@@ -471,140 +449,6 @@ class TranslateAdapter(Adapter):
             if ja != done[k].ja:
                 self.ctx.log(f"字句を校正: {k} {changes(done[k].ja, ja)}")
                 done[k] = done[k].model_copy(update={"ja": ja})
-
-    def _readings(self, done: dict[str, TranslationItem], batch: int = 40) -> dict[str, str]:
-        """辞書の読みが誤っている語を LLM に挙げさせ、どちらの順に並べても選ばれた読みだけを採る。"""
-        seen: dict[str, tuple[str, str]] = {}  # 語 → (辞書の読み, 使われている文)
-        for i in done.values():
-            if not i.skip:
-                for word, read in kanji_words(i.ja):
-                    seen.setdefault(word, (read, i.ja))
-        words = list(seen)
-
-        def ask(part: list[str]) -> list[dict]:
-            lines = "\n".join(f"{w}\t{seen[w][0]}\t{seen[w][1]}" for w in part)
-
-            def check(d: dict) -> str | None:
-                bad = [f["word"] for f in d["fixes"] if f["word"] not in part]
-                bad += [
-                    f["reading"] for f in d["fixes"] if not re.fullmatch("[ァ-ヶー]+", f["reading"])
-                ]
-                return f"一覧に無い語か、カタカナでない読みがあります: {bad[:3]}" if bad else None
-
-            try:
-                return self._json(
-                    P.READ_SYSTEM,
-                    P.READ_USER.format(lines=lines),
-                    P.read_schema(),
-                    check,
-                    steady=True,
-                )["fixes"]
-            except RuntimeError:
-                return []
-
-        parts = [words[n : n + batch] for n in range(0, len(words), batch)]
-        plans = {
-            f["word"]: f["reading"]
-            for fixes in self._map(ask, parts, "読みの確認")
-            for f in fixes
-            if normalize_reading(f["reading"]) != normalize_reading(seen[f["word"]][0])
-        }
-
-        def agreed(word: str) -> bool:
-            old, new, sentence = seen[word][0], plans[word], seen[word][1]
-            for a, b, want in ((old, new, "B"), (new, old, "A")):
-                user = P.READ_PICK_USER.format(word=word, sentence=sentence, a=a, b=b)
-                try:
-                    raw = self.ask(P.READ_SYSTEM, user, P.pick_schema(), 0, steady=True)
-                    if json.loads(raw)["answer"] != want:
-                        return False
-                except (ValueError, KeyError):
-                    return False
-            return True
-
-        todo = sorted(plans)
-        out = {w: plans[w] for w, ok in zip(todo, self._map(agreed, todo), strict=True) if ok}
-        for w in todo:
-            mark = "読みを修正" if w in out else "読みの修正案を見送り"
-            self.ctx.log(f"{mark}: {w} {seen[w][0]} → {plans[w]}")
-        return out
-
-    def _short_fixes(
-        self, turns, done, brief, only: set[str] | None = None
-    ) -> dict[str, tuple[str, str]]:
-        """ごく短い発話(Gonna try. など)の取り違えを、前後の会話から見つけて直した案。
-
-        まとめて見直すと、短い発話の間違いは見落とされる。1つずつ確かめ、怪しいものだけを考えさせて直す。
-        """
-        shown = [t for t in turns if not done[t.id].skip]
-
-        def one(i: int) -> tuple[str, str] | None:
-            t = shown[i]
-            talk = "\n".join(
-                f"{'→ ' if x is t else ''}{x.speaker}\n  原文: {x.text}\n  訳: {done[x.id].ja}"
-                for x in shown[max(0, i - 4) : i + 3]
-            )
-            user = P.SHORT_USER.format(brief=brief, talk=talk)
-            old = done[t.id].ja
-            quick = [self._ask_short(user, old, seed) for seed in (0, 1)]
-            if not any(quick):
-                return None
-            ja = self._ask_short(user, old, 0, think=True)
-            if ja is None:  # 考えがまとまらなかった。考える前の案を審査に回す
-                ja = quick[0] or quick[1]
-            return (f"{t.text} → {ja}", ja) if ja else None
-
-        todo = [
-            i
-            for i, t in enumerate(shown)
-            if len(t.text.split()) <= self.p["short_words"] and (only is None or t.id in only)
-        ]
-        got = self._map(one, todo, "見直し(短い発話)")
-        return {shown[i].id: plan for i, plan in zip(todo, got, strict=True) if plan}
-
-    def _pair_fixes(self, turns, done, brief) -> dict[str, tuple[str, str]]:
-        """原文の語句と訳を1つずつ対応させて見つけた、意味の違いを直した案。
-
-        長い発話をまとめて見直すと、並べて挙げた物の組み違いや、論理の逆転が見落とされる。
-        """
-        shown = [t for t in turns if not done[t.id].skip]
-
-        def one(i: int) -> tuple[str, str] | None:
-            t = shown[i]
-            before = shown[max(0, i - 2) : i]
-            user = P.PAIR_USER.format(
-                brief=brief,
-                context="\n".join(f"{x.speaker}: {done[x.id].ja}" for x in before)
-                or "(ここが冒頭)",
-                speaker=t.speaker,
-                en=t.text + self._idiom_note(t),
-                ja=done[t.id].ja,
-            )
-            try:
-                r = json.loads(self.ask(P.PAIR_SYSTEM, user, P.pair_schema(), seed=0))
-                diffs = [f"{p['en']} → {p['diff']}" for p in r["pairs"] if p["diff"].strip()]
-                ja = unify_names(finish(spoken_form(r["fixed"].strip())), self.names, self.people)
-            except (ValueError, KeyError):
-                return None
-            if diffs and ja and ja != done[t.id].ja and not re.search(r"[A-Za-z]{2,}", ja):
-                return " / ".join(diffs), ja
-            return None
-
-        todo = [i for i, t in enumerate(shown) if len(t.text.split()) > self.p["short_words"]]
-        got = self._map(one, todo, "見直し(語句)")
-        return {shown[i].id: plan for i, plan in zip(todo, got, strict=True) if plan}
-
-    def _ask_short(self, user: str, old: str, seed: int, think: bool = False) -> str | None:
-        """短い発話を直した案。今の訳で良ければ空、答えが壊れていれば None。"""
-        try:
-            r = json.loads(self.ask(P.SHORT_SYSTEM, user, P.short_schema(), seed, think))
-            ja = re.sub(r"[(（][^)）]*[)）]", "", r["ja"]).strip()
-        except (ValueError, KeyError):
-            return None
-        if "\n" in ja:  # 前後の人の発話まで書いている
-            return None
-        ja = unify_names(finish(spoken_form(ja)), self.names, self.people)
-        return "" if r["ok"] or ja == old or re.search(r"[A-Za-z]{2,}", ja) else ja
 
     def _judge(self, turns, done, plans: dict[str, tuple[str, str]], brief: str) -> set[str]:
         """元の訳と直した案を比べ、どちらの順に並べても案が選ばれた発話の id を返す。"""
@@ -712,8 +556,8 @@ class TranslateAdapter(Adapter):
             self.repairs += 1
             self.ctx.log(f"聞き直し: {problem}")
             note = f"\n\n前回の出力の問題: {problem}"
-            # 英字や数字の指摘は、意図した言い換えのこともある。同じ指摘が続いたら先へ進む
-            minor = last is not None and ("英字" in problem or "原文の数字" in problem)
+            # 英字の指摘は、意図した言い換えのこともある。同じ指摘が続いたら先へ進む
+            minor = last is not None and "英字" in problem
             if minor and (problem == before or n == self.p["retries"]):
                 return last
             before = problem

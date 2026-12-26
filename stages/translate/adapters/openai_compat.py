@@ -37,7 +37,6 @@ class AdapterImpl(TranslateAdapter):
         user: str,
         schema: dict,
         seed: int,
-        think: bool = False,
         steady: bool = False,
     ) -> str:
         r = self.client.chat.completions.create(
@@ -52,7 +51,7 @@ class AdapterImpl(TranslateAdapter):
                 "json_schema": {"name": "out", "strict": True, "schema": schema},
             },
             extra_body={
-                "chat_template_kwargs": {"enable_thinking": think or self.p["thinking"]},
+                "chat_template_kwargs": {"enable_thinking": self.p["thinking"]},
                 # 考えが終わらないことがあるので、ここまで来たら結論を出させる(llama.cpp の拡張)
                 "thinking_budget_tokens": self.p["think_budget"],
             },

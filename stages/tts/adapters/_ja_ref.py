@@ -76,7 +76,7 @@ class AdapterImpl(Adapter):
 
         ctx.path("tts").mkdir(exist_ok=True)
         tts = Maker({})
-        tts.ctx, tts.pitch, tts.standard, tts.readings = ctx, {}, {}, {}
+        tts.ctx, tts.pitch, tts.standard = ctx, {}, {}
         tts.load(ctx)
         judge = Judge(tts.p["judge"])
         for j in self.p["jobs"]:

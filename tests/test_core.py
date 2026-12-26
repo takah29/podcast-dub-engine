@@ -147,6 +147,51 @@ def test_failure_then_resume(dummy, capsys):
     assert capsys.readouterr().out.count("スキップ") == 5
 
 
+GPU_LOST = "parallel_for failed: cudaErrorInvalidDevice: invalid device ordinal"
+
+
+def fail_once(root, stage, message, times=1):
+    """はじめの times 回だけ失敗する adapter にする。"""
+    p = root / "stages" / stage / "adapters" / "dummy.py"
+    p.write_text(
+        p.read_text().replace(
+            '    if self.p["fail"]:',
+            """    n = len(list(ctx.path(".").glob("try*")))
+        ctx.path(f"try{n}").touch()
+        if n < TIMES:
+            raise RuntimeError(MESSAGE)
+        if self.p["fail"]:""".replace("MESSAGE", repr(message)).replace("TIMES", str(times)),
+        )
+    )
+
+
+def test_tts_resumes_once_after_a_gpu_error(dummy, capsys):
+    tmp, audio, root = dummy
+    work = tmp / "w"
+    fail_once(root, "tts", GPU_LOST)
+    assert cli.run(["run", str(audio), "--workdir", str(work)]) == 0
+    m, _ = started(work)
+    assert m["stages"]["tts"]["metrics"]["gpu_restarts"] == 1
+    assert "続きからやり直します" in capsys.readouterr().out
+    assert GPU_LOST in (work / "logs" / "tts.1.log").read_text()
+
+
+@pytest.mark.parametrize(
+    ("stage", "message", "times", "tries"),
+    [
+        ("tts", GPU_LOST, 9, 2),  # 2回続けば止める
+        ("tts", "boom", 9, 1),
+        ("tts", "CUDA out of memory", 9, 1),
+        ("asr", GPU_LOST, 9, 1),  # 途中から続けられない
+    ],
+)
+def test_other_failures_are_not_repeated(dummy, stage, message, times, tries):
+    tmp, audio, root = dummy
+    fail_once(root, stage, message, times)
+    assert cli.run(["run", str(audio), "--workdir", str(tmp / "w")]) == 1
+    assert len(list((tmp / "w").glob("try*"))) == tries
+
+
 def test_fallback_exit_code(dummy):
     tmp, audio, _ = dummy
     c = conf(tmp, tts={"params": {"fallbacks": 2}})
