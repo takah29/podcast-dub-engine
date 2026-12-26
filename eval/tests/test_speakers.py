@@ -37,3 +37,20 @@ def test_strangers_in_one_speaker_are_split():
     assert got[:5] == ["S1", "S2", "S1", "S2", "S2"] and got[6] == "S1"
     assert got[5] == got[8] != got[7]
     assert {got[5], got[7]} == {"S3", "S4"}
+
+
+def test_two_talkative_people_in_one_speaker_are_split():
+    # どちらもたくさん話すので、話者の平均は2人の中間になり、発話ごとの比較では気づけない
+    truth = [A] * 6 + [B] * 6
+    vs = [voice(v, i) for i, v in enumerate(truth)]
+    c = np.eye(64)[2]
+    vs, sec = [*vs, None, voice(c, 20)], [8.0] * 12 + [0.3, 8.0]
+    got = recheck_speakers(["S1"] * 13 + ["S2"], vs, sec)
+    assert got == ["S1"] * 6 + ["S3"] * 7 + ["S2"]  # 短い発話は、時間の近い方に付く
+
+
+def test_one_person_with_varied_voice_is_not_split():
+    # 同じ人でも、広告の読み上げなどでは声が少し離れる
+    ad = 0.8 * A + 0.6 * B
+    vs = [voice(A, i) for i in range(6)] + [voice(ad, i) for i in range(6, 12)]
+    assert recheck_speakers(["S1"] * 12, vs, [8.0] * 12) == ["S1"] * 12
