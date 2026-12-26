@@ -4,6 +4,9 @@
 BGM の有無は、語と語の間の静かな部分の大きさ(発話との差)で見積もる。
 既定では、きれいな区間のうち、落ち着いた話し方の区間を選ぶ。
 複製した声は、手本の話し方の勢いと音色を引き継ぐため(張りのある語りを手本にすると、全体が硬くなる)。
+
+きれいな区間が短すぎる話者は、条件を問わず、発話を全部つないで手本にする。
+急に別人の声で読まれるより、本人に少し似ていない声の方が気にならないため。
 """
 
 import numpy as np
@@ -52,6 +55,7 @@ class AdapterImpl(Adapter):
         "max_sec": 15.0,
         "max_pause": 0.7,
         "margin": 0.15,
+        "whole_under": 3.0,  # 選んだ区間がこの秒数より短ければ、その話者の発話を全部つなぐ
         # calm: 雑音の少なさが最良から 6dB 以内の区間のうち、落ち着いた話し方の区間 / clean: 最もきれいな区間
         "prefer": "calm",
         "soften_db": 0.0,  # 手本の 1.5kHz から上を、なだらかに下げる量(6kHz 以上でこの値)。0 なら下げない
@@ -66,28 +70,51 @@ class AdapterImpl(Adapter):
         (ctx.path("refs")).mkdir(exist_ok=True)
         for spk in sorted({t.speaker for t in turns}):
             others = [(s.start, s.end) for s in diar if s.speaker != spk]
-            found = list(self._windows([t for t in turns if t.speaker == spk], others, audio, sr))
-            if not found:
-                refs.append(Ref(speaker=spk, origin="none", note="重なりのない区間がない"))
-                continue
-            best = max(found, key=lambda w: w[0])  # 同点なら先に見つけた区間
+            mine = [t for t in turns if t.speaker == spk]
+            found = list(self._windows(mine, others, audio, sr))
             calm = self._calm(found, audio, sr) if self.p["prefer"] == "calm" else None
-            _, a, b, text, *_ = calm or best
+            # 同点なら先に見つけた区間
+            best = calm or max(found, key=lambda w: w[0], default=None)
+            if best and best[2] - best[1] >= self.p["whole_under"]:
+                _, a, b, text, *_ = best
+                clip, where = audio[int(a * sr) : int(b * sr)], f"{a:.1f}-{b:.1f}s"
+            else:
+                clip, text = self._whole(mine, others, audio, sr)
+                where = "発話の全部"
+            if not len(clip):
+                refs.append(Ref(speaker=spk, origin="none", note="音声がない"))
+                continue
             rel = f"refs/{spk}.wav"
-            clip = audio[int(a * sr) : int(b * sr)]
             snr = snr_db(clip, sr)
             clip = soften(clip, sr, self.p["soften_db"])
             sf.write(ctx.path(rel), clip / max(np.abs(clip).max(), 1e-6) * 0.9, sr)
-            note = f"{a:.1f}-{b:.1f}s, 発話と隙間の差 {snr:.0f}dB" + (
-                ", 落ち着いた区間" if calm else ""
-            )
-            refs.append(Ref(speaker=spk, path=rel, text=text, duration=b - a, note=note))
+            note = f"{where}, 発話と隙間の差 {snr:.0f}dB" + (", 落ち着いた区間" if calm else "")
+            refs.append(Ref(speaker=spk, path=rel, text=text, duration=len(clip) / sr, note=note))
             ctx.log(f"{spk}: {note}")
         Refs(refs=refs).save(ctx.path("refs.json"))
         ctx.result.metrics = {
             "refs": {r.speaker: round(r.duration, 1) for r in refs},
             "short_refs": sum(r.duration < self.p["min_sec"] for r in refs),
         }
+
+    def _whole(self, turns, others, audio, sr) -> tuple[np.ndarray, str]:
+        """話者の発話を、長いものから max_sec まで選び、話した順につなぐ。(音声, 書き起こし)"""
+        hi, m = self.p["max_sec"], self.p["margin"]
+        picked, total = [], 0.0
+        for t in sorted(turns, key=lambda t: t.start - t.end):
+            if picked and total + t.duration > hi:
+                continue
+            picked.append(t)
+            total += t.duration
+        gap, clips = np.zeros(int(0.2 * sr), dtype=np.float32), []
+        for t in sorted(picked, key=lambda t: t.start):
+            # 前後の余白に、ほかの話者の声を入れない
+            a = max([t.start - m, 0.0, *(e for _, e in others if t.start - m < e <= t.start + m)])
+            b = min([t.end + m, *(s for s, _ in others if t.end - m <= s < t.end + m)])
+            if b > a:
+                clips += [audio[int(a * sr) : int(min(b, a + hi) * sr)], gap]
+        text = " ".join(t.text for t in sorted(picked, key=lambda t: t.start))
+        return (np.concatenate(clips[:-1]) if clips else gap[:0]), text
 
     def _calm(self, found: list, audio: np.ndarray, sr: int):
         """文末で終わる十分な長さの区間のうち、きれいさが最良から 6dB 以内で、最も落ち着いた区間。"""

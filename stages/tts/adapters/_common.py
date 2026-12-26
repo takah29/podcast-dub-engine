@@ -58,9 +58,8 @@ COMMON_DEFAULTS = {
     #   design: 声の説明、style: 話し方の指示(preset / ref / design と併用できる)
     "voices": {},
     # 指定のない話者の声。preset = 同梱の声から、元の声と高さの近いものを割り当てる。
-    # clone = 元の話者の声を複製する。手本が取れない話者と、読み上げに失敗した文は、同梱の声で代える
+    # clone = 元の話者の声を複製する。本人の音声がまったく無い話者だけ、同梱の声で代える
     "default_voice": "clone",
-    "min_ref_sec": 3.0,  # 複製の手本がこれより短い話者は、同梱の声で読む
     # ごく短い文(carrier_moras 拍以下)は、作り直しの1回おきに、この前置きに続けて読ませ、
     # 文の間の無音で切り出す。単独で読ませると発音が崩れやすいため。空なら使わない。
     # 短い文 12 種の試験で、合格率が単独 55% → 前置き付き 67%。文によって向き不向きがあるので交互にする
@@ -72,7 +71,6 @@ VOICE_KEYS = {"preset", "ref", "text", "design", "style"}
 NOT_IN_KEY = {
     "voices",
     "default_voice",
-    "min_ref_sec",
     "rate_retry",
     "rate_band",
     "chain",
@@ -326,7 +324,7 @@ class TtsAdapter(Adapter):
         return median_pitch(x.mean(1), sr)
 
     def _standard(self, refs: dict[str, Ref], voices: dict, weight: dict) -> dict[str, Ref]:
-        """声を複製する話者ごとの、手本が短すぎるときに使う標準音声(高さの近い、同梱の声)。"""
+        """声を複製する話者ごとの、手本がまったく無いときに使う標準音声(高さの近い、同梱の声)。"""
         clones = {
             k: r
             for k, r in refs.items()
@@ -358,8 +356,8 @@ class TtsAdapter(Adapter):
             self._fill_presets(voices, refs, names, weight)
         self.standard = self._standard(refs, voices, weight)
         for spk, ref in self.standard.items():
-            if not refs[spk].path or refs[spk].duration < self.p["min_ref_sec"]:
-                ctx.log(f"{names.get(spk) or spk}: 手本が短すぎるので、標準音声で読みます")
+            if not refs[spk].path:
+                ctx.log(f"{names.get(spk) or spk}: 手本が無いので、標準音声で読みます")
                 refs[spk] = ref
         clones = {k: refs[k] for k, std in self.standard.items() if refs[k] is not std}
         if clones:
@@ -524,7 +522,7 @@ class TtsAdapter(Adapter):
         """
         seed = self.p["seed"] if seed is None else seed
         seg = self._try(job, rel, judge, seed, dst or self.ctx.path(rel))
-        # 手本が短すぎて、最初から最後まで標準音声で読む話者
+        # 手本が無くて、最初から最後まで標準音声で読む話者
         if seg.status == "ok" and job.ref is self.standard.get(job.ref.speaker):
             seg.status = "fallback"
         return seg

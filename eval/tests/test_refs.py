@@ -64,3 +64,47 @@ def test_speaker_without_calm_candidates_uses_the_cleanest(tmp_path):
     select.AdapterImpl({}).run(ctx)
     (ref,) = Refs.load(tmp_path / "refs.json").refs
     assert ref.text == "w0 w1 w2 end." and (tmp_path / ref.path).exists()
+
+
+def choose(tmp_path, spans):
+    """spans: (話者, 始め, 終わり) の発話から手本を選ぶ。S1 の手本と、その音声を返す。"""
+    sr = 16000
+    x = np.zeros(sr * 30, dtype=np.float32)
+    turns, segs = [], []
+    for n, (spk, a, b) in enumerate(spans):
+        x[int(a * sr) : int(b * sr)] = _tone(150 if spk == "S1" else 400, sr, b - a + 0.1)[
+            : int(b * sr) - int(a * sr)
+        ]
+        span = {"start": a, "end": b, "speaker": spk}
+        text = f"Line {n}."
+        turns.append(Turn(id=f"u{n}", text=text, words=[Word(text=text, start=a, end=b)], **span))
+        segs.append(DiarSegment(**span))
+    sf.write(tmp_path / "audio_orig.wav", x, sr)
+    Turns(turns=turns).save(tmp_path / "turns.json")
+    Diar(model="x", segments=segs).save(tmp_path / "diar.json")
+    ctx = SimpleNamespace(
+        path=lambda *p: tmp_path.joinpath(*p), log=lambda m: None, result=SimpleNamespace()
+    )
+    select.AdapterImpl({}).run(ctx)
+    ref = next(r for r in Refs.load(tmp_path / "refs.json").refs if r.speaker == "S1")
+    return ref, sf.read(tmp_path / ref.path)[0]
+
+
+def test_short_speaker_uses_everything_said(tmp_path):
+    spans = [("S2", 0, 9), ("S1", 9, 10.2), ("S2", 10.2, 20), ("S1", 20, 22)]
+    ref, x = choose(tmp_path, spans)
+    assert ref.text == "Line 1. Line 3." and 3.2 < ref.duration < 3.8
+    # 隣り合うほかの話者の声(400Hz)が混ざらない
+    power = np.abs(np.fft.rfft(x)) ** 2
+    hz = np.fft.rfftfreq(len(x), 1 / 16000)
+    assert power[(hz > 380) & (hz < 420)].sum() < 0.01 * power.sum()
+
+
+def test_overlapped_speaker_still_gets_a_reference(tmp_path):
+    ref, _ = choose(tmp_path, [("S2", 0, 9), ("S1", 4, 5)])
+    assert ref.path and ref.text == "Line 1."
+
+
+def test_long_enough_speaker_is_chosen_as_before(tmp_path):
+    ref, _ = choose(tmp_path, [("S1", 1, 5), ("S1", 8, 9)])
+    assert ref.text == "Line 0." and ref.duration < 4.5
