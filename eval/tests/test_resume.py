@@ -60,6 +60,7 @@ class Said:
     calls: list[tuple[str, int]] = []
     prev: dict = {}
     slow: tuple[str, int] | None = None
+    cut: set[tuple[str, int]] = set()
     stop_at: tuple[str, int] | str | None = None
 
 
@@ -96,7 +97,9 @@ class FakeTts(tts.TtsAdapter):
             raise Stop
         size = len(job.text.rstrip("。"))
         slow = 9 if (job.text, seed) == Said.slow else 1
-        return tone(0.1 * size * slow, gain=0.3 + 0.001 * (seed % 97)), SR
+        x = tone(0.1 * size * slow, gain=0.3 + 0.001 * (seed % 97))
+        # 文末まで読めた音声の後ろには、無音が付く
+        return (x if (job.text, seed) in Said.cut else np.append(x, np.zeros(800, np.float32))), SR
 
 
 class Ctx:
@@ -139,6 +142,7 @@ def set_items(wd: Path, items) -> None:
 def reset() -> None:
     Said.calls, Said.events, Said.wrong, Said.prev = [], [], {}, {}
     Said.stop_at = Said.slow = None
+    Said.cut = set()
 
 
 @pytest.fixture(autouse=True)
@@ -416,3 +420,17 @@ def test_too_long_audio_is_not_continued(tmp_path):
     (ctx.workdir / "tts" / "_cache.json").unlink()
     run(ctx)
     assert Said.prev[after, 0] is None and (X, 1) in Said.calls
+
+
+def test_cut_off_sentences_are_read_again_before_the_check(tmp_path):
+    ctx = make_workdir(tmp_path)
+    Said.cut = {(X, 0), (Y, 0), (Y, 3), (Y, 6)}
+    run(ctx)
+    # 長さや検査の結果にかかわらず、乱数だけを変えて、2回まで読み直す
+    assert [c for c in Said.calls if c[1]] == [(X, 3), (Y, 3), (Y, 6)]
+    assert Said.events == ["読み込む", "降ろす", "検査 8"]  # モデルを載せ替えない
+    segs = {s.text: s for s in Qc.load(ctx.path("qc.json")).segments}
+    assert [segs[t].tries[0].cuts for t in (X, Y)] == [1, 3]
+    assert segs[X].attempts == segs[Y].attempts == 1 and segs[Y].status == "ok"
+    x, sr = sf.read(ctx.path(segs[X].path), dtype="float32")
+    assert tts.end_level(x, sr) < tts.CUT_LEVEL

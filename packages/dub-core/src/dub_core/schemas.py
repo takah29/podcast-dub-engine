@@ -180,6 +180,7 @@ class TtsTry(Part):
     heard: str | None = Field(None, description="書き取り。検査がまだなら null")
     cer: float | None = Field(None, description="読みの違い。長すぎるなどの減点を含む")
     why: str = ""
+    cuts: int = Field(0, description="文末の途切れで捨てた回数")
 
 
 class TtsSegment(Part):

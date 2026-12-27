@@ -52,6 +52,10 @@ NOT_IN_KEY = {
     "default_voice",
     "chain",
 }
+# 最後の 20 ミリ秒が、文全体の大きさ + これ(dB)より大きければ、途切れとみなす。
+# 弱い途切れは聞いても気づかれず、読み直すと話し方が変わって悪くなることがあった
+CUT_LEVEL = -8.0
+CUT_RETRIES = 2  # 途切れた文を読み直す回数。43 文のうち 40 文が2回までに直った
 VOICES_DIR = Path(__file__).resolve().parent.parent / "voices"
 HIGH_SPEAKER, HIGH_PRESET = 158, 200  # これ以上の高さ(Hz)を、高い声の話者 / 高い声の手本とみなす
 
@@ -84,6 +88,17 @@ def trim_silence(x: np.ndarray, sr: int, pad: float = 0.03) -> np.ndarray:
         return x
     p = int(pad * sr)
     return x[max(0, on[0] * n - p) : min(len(x), (on[-1] + 1) * n + p)]
+
+
+def end_level(x: np.ndarray, sr: int) -> float:
+    """最後の 20 ミリ秒の大きさ。文全体との差(dB)。
+
+    文末まで読めた音声は、trim_silence が残した無音で終わる。声の途中や、言い終えたあとの
+    息の途中で終わると、大きいまま終わる。書き取りでは見つからない。
+    """
+    tail = x[-max(int(sr * 0.02), 1) :]
+    rms = [float(np.sqrt((v**2).mean())) if len(v) else 0.0 for v in (tail, x)]
+    return 20 * float(np.log10(max(rms[0], 1e-6) / max(rms[1], 1e-6)))
 
 
 def max_seconds(text: str) -> float:
@@ -442,10 +457,20 @@ class TtsAdapter(Adapter):
             if not too_long(before.text, sf.info(self.ctx.path(path)).duration):
                 prev = (path, before.text)
         ref_path = self.ctx.path(job.ref.path)
-        x, sr = with_memory(self.synthesize, job, ref_path, self.p["seed"] + n, prev)
-        x = trim_silence(x, sr)
-        sf.write(self.ctx.path(_try_path(rels[i], n)), x, sr)
-        done[rels[i]]["tries"].append(TtsTry(duration=len(x) / sr).model_dump())
+        best, level = None, float("inf")
+        for cuts in range(CUT_RETRIES + 1):
+            # 検査のあとの読み直しと、同じ乱数を使わない
+            seed = self.p["seed"] + n + cuts * (self.p["max_retries"] + 1)
+            x, sr = with_memory(self.synthesize, job, ref_path, seed, prev)
+            x = trim_silence(x, sr)
+            if (e := end_level(x, sr)) < level:
+                best, level = x, e
+            if e <= CUT_LEVEL:
+                break
+        else:
+            cuts += 1  # どれも途切れたので、終わりが一番静かなものを使う
+        sf.write(self.ctx.path(_try_path(rels[i], n)), best, sr)
+        done[rels[i]]["tries"].append(TtsTry(duration=len(best) / sr, cuts=cuts).model_dump())
         self._save_cache(done)
 
     def _check(self, jobs: list[Job], rels: list[str], done: dict, check: list[int]) -> None:
