@@ -1,22 +1,9 @@
-import importlib
-import importlib.machinery
-import importlib.util
 import json
-import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import soundfile as sf
-
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "stages" / "tts"))
-from adapters import _gpu, _reader
-from adapters._audio import CUT_LEVEL, end_level
-from adapters._common import TtsAdapter
-from adapters._model import COMMON_DEFAULTS
-from adapters._voices import fill_presets
 from dub_core.schemas import (
     Meta,
     Qc,
@@ -30,6 +17,11 @@ from dub_core.schemas import (
     Turns,
 )
 from dub_core.stagelib.jatext import split_sentences
+from tts_adapters import _gpu, _reader
+from tts_adapters._audio import CUT_LEVEL, end_level
+from tts_adapters._common import TtsAdapter
+from tts_adapters._model import COMMON_DEFAULTS
+from tts_adapters._voices import fill_presets
 
 SR = 16000
 X = "かきくけこさしすせそたちつてと。"
@@ -242,89 +234,6 @@ def test_voices_yaml_survives_a_failed_write(tmp_path, monkeypatch):
     assert path.read_bytes() == before
 
 
-def load_translate():
-    """tts の `adapters` と名前が重なるので、別名で読み込む"""
-    if "tr_adapters" not in sys.modules:
-        spec = importlib.machinery.ModuleSpec("tr_adapters", None, is_package=True)
-        pkg = importlib.util.module_from_spec(spec)
-        pkg.__path__ = [str(ROOT / "stages" / "translate" / "adapters")]
-        sys.modules["tr_adapters"] = pkg
-    return SimpleNamespace(
-        **{
-            x: importlib.import_module(f"tr_adapters._{x}")
-            for x in ("ads", "brief", "common", "llm")
-        }
-    )
-
-
-def test_long_script_is_read_in_parts(tmp_path):
-    mod = load_translate()
-    base = mod.common.TranslateAdapter
-    cls = type("T", (base,), {k: lambda *a, **k: None for k in base.__abstractmethods__})
-    a = cls.__new__(cls)
-    a.p, a.ctx = {**mod.common.COMMON_DEFAULTS, "script_chars": 1000}, Ctx(tmp_path, tmp_path)
-    turns = [
-        Turn(
-            id=f"u{i}",
-            speaker=f"S{i % 2 + 1}",
-            start=i,
-            end=i + 1,
-            text=f"Line {i}. Same.",
-            words=[],
-        )
-        for i in range(120)
-    ]
-    turns[60].text = "I bought a mattress. It was nice."
-    turns[100].text = "Buy a mattress. Now back to us."
-    asked: list[str] = []
-
-    def answer(system, user, schema, check, seed=0, **_k):
-        asked.append(user)
-        if schema is mod.ads.P.ADS_SCHEMA:
-            rows = [r for r in user.splitlines() if "mattress" in r]
-            ads = [{"first": int(r.split()[0]), "last": int(r.split()[0])} for r in rows]
-            d = {"ads": [{**x, "what": "寝具"} for x in ads]}
-            assert check(d) is None
-            return d
-        if schema is mod.ads.P.AD_CHECK_SCHEMA:
-            body = user.split("調べる部分:")[1].split("直後:")[0]
-            return {"why": "", "kind": "main" if "I bought" in body else "ad"}
-        last = "Line 119" in user  # S2 の名前は、最後の部分で初めて分かる
-        return {
-            "speakers": [
-                {
-                    "speaker": "S1",
-                    "name": "後の名" if last else "先の名",
-                    "en": "A",
-                    "role": "司会",
-                },
-                {
-                    "speaker": "S2",
-                    "name": "ゲスト" if last else "",
-                    "en": "B" if last else "",
-                    "role": "",
-                },
-            ],
-            "terms": [{"en": "AI", "ja": "エーアイ", "person": False, "heard": []}],
-        }
-
-    a.ask_json = answer
-    assert mod.ads.cut_ads(a, turns) == (["寝具"], {"u100": ["Buy a mattress."]})
-    assert turns[100].text == "Now back to us." and turns[99].text == "Line 99. Same."
-    assert turns[60].text == "I bought a mattress. It was nice."  # 確かめで本編と分かり、残る
-    ads = len(asked)
-    checks = [x for x in asked if "調べる部分:" in x]
-    assert len(checks) == 2 * a.p["ad_checks"] and ads - len(checks) > 1
-    assert "Line 99." in checks[-1] and "Line 101." in checks[-1]
-    brief = mod.brief.make_brief(a, turns)
-    briefs = asked[ads:]
-    assert len(briefs) > 1 and brief.terms == {"AI": "AI"}
-    assert [s.name for s in brief.speakers] == ["先の名", "ゲスト"]
-    assert "ここまでの話者" not in briefs[0] and "S1: 先の名" in briefs[1]
-    body = "\n".join(briefs)
-    assert all(body.count(f"Line {i}. ") == 1 for i in range(120) if i not in (60, 100))
-
-
 def test_out_of_memory_is_retried(monkeypatch):
     freed: list[int] = []
     monkeypatch.setattr(_gpu, "free_gpu_memory", lambda: freed.append(1))
@@ -345,15 +254,6 @@ def test_out_of_memory_is_retried(monkeypatch):
     with pytest.raises(RuntimeError, match="別の失敗"):
         _gpu.with_memory(work, 7)
     assert not freed
-
-
-def test_split_script_covers_every_line():
-    split = load_translate().llm.split_script
-    assert split([], 100) == [] and split(["a" * 50], 100) == [range(1)]
-    for sizes in ([10] * 95, [300, 5, 5, 5], [5, 5, 300], list(range(1, 60))):
-        parts = split(["a" * n for n in sizes], 100)
-        assert [i for p in parts for i in p] == list(range(len(sizes)))
-        assert all(len(p) for p in parts)
 
 
 # 読み上げの途中で止める

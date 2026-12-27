@@ -1,6 +1,5 @@
 import json
 import subprocess
-import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,12 +7,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import soundfile as sf
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "stages" / "tts"))
-from adapters import _reader
-from adapters._common import TtsAdapter
-from adapters._model import COMMON_DEFAULTS, Job
-from adapters._voices import (
+from dub_core.schemas import Ref
+from dub_core.stagelib.pitch import median_pitch, octaves
+from tts_adapters import _reader
+from tts_adapters._common import TtsAdapter
+from tts_adapters._model import COMMON_DEFAULTS, Job
+from tts_adapters._voices import (
     VOICES_DIR,
     assign_presets,
     fill_presets,
@@ -22,8 +21,6 @@ from adapters._voices import (
     standard_refs,
     voice_ref,
 )
-from dub_core.schemas import Ref
-from dub_core.stagelib.pitch import median_pitch, octaves
 
 NAMES = {"S1": "Alex Host", "S2": ""}
 
@@ -201,7 +198,7 @@ def test_chosen_voice_has_no_fallback(tmp_path):
 
 
 def test_reference_far_from_the_original_voice_is_rejected():
-    from adapters._ja_ref import fault
+    from tts_adapters._ja_ref import fault
 
     sr = 16000
     x = np.sin(2 * np.pi * 150 * np.arange(sr * 3) / sr).astype(np.float32)

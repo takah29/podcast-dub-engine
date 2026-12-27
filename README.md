@@ -197,8 +197,7 @@ stages:
 
 ```bash
 uv run ruff check . && uv run ty check   # 書き方と型の検査
-uv run pytest              # dub-core
-cd eval && uv run pytest   # 評価指標(モデルを使うテストは -m slow)
+uv run pytest
 ```
 
 ## ライセンス

@@ -1,10 +1,9 @@
-import importlib.util
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import soundfile as sf
+from assemble_adapters import concat
 from dub_core.schemas import (
     Meta,
     Qc,
@@ -18,10 +17,6 @@ from dub_core.schemas import (
     Turns,
 )
 
-FILE = Path(__file__).resolve().parents[2] / "stages/assemble/adapters/concat.py"
-spec = importlib.util.spec_from_file_location("concat", FILE)
-concat = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(concat)
 SR = 44100
 
 

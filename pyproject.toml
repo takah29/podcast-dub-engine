@@ -1,4 +1,4 @@
-# uv workspace のルート。members は dub-core だけ(ステージと eval は独立した uv プロジェクト)。
+# uv workspace のルート。members は dub-core だけ(ステージは独立した uv プロジェクト)。
 [tool.uv.workspace]
 members = ["packages/dub-core"]
 
@@ -6,14 +6,21 @@ members = ["packages/dub-core"]
 dub-core = { workspace = true }
 
 [dependency-groups]
-dev = ["dub-core", "pytest>=8", "ruff>=0.8", "ty>=1.5", "numpy>=2"]
+dev = [
+  "dub-core",
+  "pytest>=8",
+  "ruff>=0.8",
+  "ty>=1.5",
+  # ステージのテストに使う
+  "numpy>=2",
+  "pyopenjtalk-plus>=0.4",
+  "soundfile",
+  "soxr",
+]
 
-# ステージと eval は環境が別なので、共通部分だけを検査する
+# ステージは環境が別なので、共通部分だけを検査する
 [tool.ty.src]
 include = ["packages/dub-core/src"]
-
-[tool.ty.analysis]
-allowed-unresolved-imports = ["pyopenjtalk.**"]  # ステージの環境だけにある
 
 [tool.ty.rules]
 possibly-unresolved-reference = "error"
@@ -26,6 +33,3 @@ line-length = 100
 
 [tool.ruff.lint]
 extend-ignore = ["PLW1510", "SIM905", "RUF012", "ISC004"]
-
-[tool.ruff.lint.per-file-ignores]
-"eval/scorers/*.py" = ["SIM115"]  # 使い捨てプロセスの短いスクリプト

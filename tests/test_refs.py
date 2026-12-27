@@ -1,15 +1,9 @@
-import importlib.util
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import soundfile as sf
 from dub_core.schemas import Diar, DiarSegment, Refs, Turn, Turns, Word
-
-_path = Path(__file__).resolve().parents[2] / "stages" / "refs" / "adapters" / "select.py"
-_spec = importlib.util.spec_from_file_location("refs_select", _path)
-select = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(select)
+from refs_adapters import select
 
 
 def test_snr_of_too_short_clip_is_zero():

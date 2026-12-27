@@ -3,7 +3,14 @@ from itertools import pairwise
 import pytest
 from dub_core.schemas import DiarSegment, Span, Turn, Word
 from dub_core.stagelib.asrfix import fix_names, name_fixes
-from dub_core.stagelib.cer import cer, cer_with_wildcards, edit_distance, normalize_reading
+from dub_core.stagelib.cer import (
+    cer,
+    cer_with_wildcards,
+    edit_distance,
+    normalize_reading,
+    reading,
+    reading_cer,
+)
 from dub_core.stagelib.chunking import speech_chunks
 from dub_core.stagelib.idioms import idiom_notes
 from dub_core.stagelib.jatext import (
@@ -137,6 +144,22 @@ def test_cer_accepts_names_heard_as_english():
     assert cer_with_wildcards("インディケータデス", ["", "デス"], [9]) == 0
     assert cer_with_wildcards("インディケータデス", ["", "マス"], [9]) == pytest.approx(1 / 9)
     assert cer_with_wildcards("デス", ["", "デス"], [9]) > 0.5
+
+
+def test_cer_compares_readings():
+    assert reading("経済") == reading("けいざい")
+    assert reading_cer("今日は三人です", "きょうはさんにんです") == 0
+    assert reading_cer("今日は三人です", "今日は四人です") > 0
+    assert reading_cer("エフエックスの『アダルト』", "FXのアダルト") == 0
+    assert reading_cer("ツールが10万個あります", "ツールが10万個あります。") == 0
+    assert reading_cer("エイチビーオー・マックスから", "HBO MAXから") == 0
+
+
+def test_cer_of_plain_abbreviations():
+    assert reading_cer("14Aについては", "14aについては") == 0
+    assert reading_cer("CFETとAIの2028年", "CFETとAIの2028年") == 0
+    assert reading_cer("あと1、2年もすれば", "あと1,2年もすれば") == 0
+    assert reading_cer("14Aについては、最初からです。", "重要Aについては最初からです") > 0
 
 
 def test_reading_normalization_absorbs_long_vowels():

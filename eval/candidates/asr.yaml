@@ -1,2 +1,0 @@
-# 候補名 → asr ステージの設定(configs/default.yaml と同じ形)
-cohere-transcribe-2: {adapter: cohere}

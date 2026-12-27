@@ -1,17 +1,14 @@
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import soundfile as sf
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "stages" / "tts"))
-from adapters import _ja_ref
-from adapters._common import TtsAdapter
-from adapters._model import COMMON_DEFAULTS
 from dub_core.schemas import Ref
 from dub_core.stagelib.pitch import median_pitch
+from tts_adapters import _ja_ref
+from tts_adapters._common import TtsAdapter
+from tts_adapters._model import COMMON_DEFAULTS
 
 
 def test_japanese_refs_are_reused(tmp_path, monkeypatch):
@@ -57,7 +54,7 @@ def test_maker_uses_the_best_voice(tmp_path, monkeypatch):
             return voice([[200, 121], [240, 180, 230], [122]][job.index][seed]), sr
 
     said: list[tuple[int, int]] = []
-    monkeypatch.setitem(sys.modules, "adapters.voxcpm2", SimpleNamespace(AdapterImpl=Maker))
+    monkeypatch.setitem(sys.modules, "tts_adapters.voxcpm2", SimpleNamespace(AdapterImpl=Maker))
     sf.write(tmp_path / "s1.wav", voice(120), sr)
     ctx = SimpleNamespace(path=lambda *p: tmp_path.joinpath(*p), log=lambda m: None)
     ref = Ref(speaker="S1", path="s1.wav", duration=3.0)

@@ -123,11 +123,8 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
-# 評価データ(著作物)と生成物はコミットしない
-eval/data/*/
-eval/runs/
-eval/listen/*
-!eval/listen/.gitkeep
+# 手元の比較用データ(著作物)はコミットしない
+eval/
 
 # 人の声・発言・個人に関するデータは、場所を問わずコミットしない
 *.wav
@@ -150,8 +147,3 @@ meta.json
 dict.yaml
 work/
 .env*
-
-# 作業文書(設計・進捗・評価レポート)はリポジトリに置かない
-eval/data/
-eval/preview/
-eval/report*.md
