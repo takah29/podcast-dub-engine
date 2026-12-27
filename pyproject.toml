@@ -6,7 +6,17 @@ members = ["packages/dub-core"]
 dub-core = { workspace = true }
 
 [dependency-groups]
-dev = ["dub-core", "pytest>=8", "ruff>=0.8"]
+dev = ["dub-core", "pytest>=8", "ruff>=0.8", "ty>=1.5", "numpy>=2"]
+
+# ステージと eval は環境が別なので、共通部分だけを検査する
+[tool.ty.src]
+include = ["packages/dub-core/src"]
+
+[tool.ty.analysis]
+allowed-unresolved-imports = ["pyopenjtalk.**"]  # ステージの環境だけにある
+
+[tool.ty.rules]
+possibly-unresolved-reference = "error"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

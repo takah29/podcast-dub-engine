@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from typing import cast
 
 
 def edit_distance(a, b) -> int:
@@ -24,7 +25,7 @@ def reading(text: str) -> str:
     import pyopenjtalk
 
     text = unicodedata.normalize("NFKC", text)
-    return normalize_reading(pyopenjtalk.g2p(text, kana=True))
+    return normalize_reading(cast("str", pyopenjtalk.g2p(text, kana=True)))
 
 
 _A, _I = "アカサタナハマヤラワガザダバパァャヮ", "イキシチニヒミリギジヂビピィ"

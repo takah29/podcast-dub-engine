@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from itertools import pairwise
+from typing import Literal
 
 from ..schemas import DiarSegment, Turn, Word
 
@@ -53,7 +54,7 @@ def assign_speakers(words: list[Word], diar: list[DiarSegment]) -> list[Word]:
                 overlap[s.speaker] = overlap.get(s.speaker, 0) + d
         if overlap:
             prev = out[-1].speaker if out else None
-            spk = max(overlap, key=overlap.get)
+            spk = max(overlap, key=lambda s: overlap[s])
             # 声が重なっている所では、話し続けている人の言葉とみなす
             if overlap.get(prev, 0) >= 0.5 * (w.end - w.start):
                 spk = prev
@@ -118,7 +119,7 @@ def _smooth(words: list[Word]) -> list[Word]:
     return ws
 
 
-def _make(words: list[Word], kind: str = "speech") -> Turn:
+def _make(words: list[Word], kind: Literal["speech", "backchannel"] = "speech") -> Turn:
     """単語をまとめて発話にする"""
     return Turn(
         id="",

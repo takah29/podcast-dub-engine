@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -310,7 +311,7 @@ class Runner:
                 mon = VramMonitor(proc.pid)
                 mon.start()
                 try:
-                    for line in proc.stdout:
+                    for line in proc.stdout or ():
                         lf.write(line)
                         if line.startswith(f"[{sd.name}]"):
                             self.log(line.rstrip())
@@ -334,7 +335,7 @@ class Runner:
             raise StageError("訳した文章がありません")
         return self.workdir / TEXT.outputs[0]
 
-    def run_all(self, force: set[str] = frozenset()) -> bool:
+    def run_all(self, force: Collection[str] = ()) -> bool:
         """標準音声での代替があれば True"""
         self.manifest.status = "running"
         for s in STAGES:

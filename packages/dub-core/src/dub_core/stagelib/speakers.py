@@ -75,12 +75,13 @@ class _Recheck:
         seconds: list[float],
         limits: Limits,
     ):
-        self.spk, self.vectors, self.seconds, self.lim = list(speakers), vectors, seconds, limits
+        self.spk, self.seconds, self.lim = list(speakers), seconds, limits
         self.given = list(speakers)
         # 声を比べられる発話
-        self.ok = [
-            i for i, v in enumerate(vectors) if v is not None and seconds[i] >= limits.min_sec
-        ]
+        self.vectors = {
+            i: v for i, v in enumerate(vectors) if v is not None and seconds[i] >= limits.min_sec
+        }
+        self.ok = list(self.vectors)
 
     def center(self, idx: list[int]) -> np.ndarray | None:
         """発話の声の、長さで重みを付けた平均"""

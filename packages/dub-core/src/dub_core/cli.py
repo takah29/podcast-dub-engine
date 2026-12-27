@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import io
 import signal
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 from . import __version__
 
@@ -20,13 +21,13 @@ EXIT_OK, EXIT_FAILED, EXIT_FALLBACK, EXIT_BUSY, EXIT_USAGE = 0, 1, 2, 3, 64
 class Parser(argparse.ArgumentParser):
     """引数の誤りを、独自の終了コードで知らせる"""
 
-    def error(self, message):
+    def error(self, message: str) -> NoReturn:
         # 終了コード 2 は「標準音声で代替」に使う
         self.print_usage(sys.stderr)
         self.exit(EXIT_USAGE, f"{self.prog}: {message}\n")
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser() -> Parser:
     """コマンドと引数の定義"""
     ap = Parser(
         prog="dub",
@@ -88,7 +89,7 @@ def run(argv: list[str] | None = None) -> int:
     from .runner import BusyError, StageError
 
     signal.signal(signal.SIGTERM, _on_term)
-    if hasattr(sys.stdout, "reconfigure"):
+    if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(line_buffering=True)
     commands = {"setup": _setup, "translate-text": _translate_text, "run": _convert}
     try:

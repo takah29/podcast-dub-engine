@@ -54,11 +54,12 @@ def bilingual_text(tr: Transcript) -> str:
     """発話ごとに、日本語音声での時刻・話者・訳・原文を並べる。広告は原文だけ載せる"""
     lines = [tr.title, ""] if tr.title else []
     for it in tr.items:
-        if it.skip and it.reason not in SKIP_LABEL:
+        label = SKIP_LABEL.get(it.reason or "")
+        if it.skip and not label:
             continue
         who = it.speaker_name or it.speaker
         if it.skip:
-            lines += [f"[--:--] {who}({SKIP_LABEL[it.reason]})", it.en, ""]
+            lines += [f"[--:--] {who}({label})", it.en, ""]
             continue
         at = clock(it.ja_start) if it.ja_start is not None else "--:--"
         cut = [f"(省略した広告: {x})" for x in it.cut]

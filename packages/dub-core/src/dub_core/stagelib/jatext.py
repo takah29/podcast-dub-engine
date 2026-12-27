@@ -138,9 +138,9 @@ _HALF = {c + 0xFEE0: c for c in range(0x30, 0x7B) if chr(c).isalnum()}
 def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     """通貨や記号を読みに直す。1文字ずつ読む略語(AI、14A)は英字のまま"""
     text = text.translate(_HALF)
-    for k in sorted(terms or {}, key=len, reverse=True):
+    for k, v in sorted((terms or {}).items(), key=lambda t: len(t[0]), reverse=True):
         # 前後が英数字のものは除く
-        text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(k)}(?![A-Za-z0-9])", terms[k], text)
+        text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(k)}(?![A-Za-z0-9])", v, text)
     text = drop_laughter(text)
     num = r"(\d[\d,.]*\d|\d)((?:[万億兆]|\s?(?:million|billion))?)"
     for sign, unit in (("$", "ドル"), ("£", "ポンド"), ("€", "ユーロ")):
