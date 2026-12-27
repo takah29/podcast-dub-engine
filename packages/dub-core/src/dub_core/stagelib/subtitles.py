@@ -7,6 +7,8 @@ from ..schemas import Transcript
 
 @dataclass(frozen=True)
 class Cue:
+    """字幕の1枚"""
+
     start: float
     end: float
     text: str
@@ -21,14 +23,15 @@ def srt_time(t: float) -> str:
 
 
 def to_srt(cues: list[Cue]) -> str:
+    """SRT の形にする"""
     blocks = [
         f"{n}\n{srt_time(c.start)} --> {srt_time(c.end)}\n{c.text}\n" for n, c in enumerate(cues, 1)
     ]
     return "\n".join(blocks)
 
 
-# (発話 ID, 話者の名前, 開始, 終了, 文) を字幕にする。名前は、話し手が変わった最初の文に付ける
 def sentence_cues(sentences: list[tuple[str, str, float, float, str]]) -> list[Cue]:
+    """(発話 ID, 話者の名前, 開始, 終了, 文) を字幕にする。名前は、話し手が変わった最初の文に付ける"""
     out: list[Cue] = []
     prev_utt, prev_name = None, None
     for utt, name, start, end, text in sentences:
@@ -47,8 +50,8 @@ def clock(t: float) -> str:
 SKIP_LABEL = {"ad": "広告のため読み上げていません"}
 
 
-# 発話ごとに、日本語音声での時刻・話者・訳・原文を並べる。広告は原文だけ載せる
 def bilingual_text(tr: Transcript) -> str:
+    """発話ごとに、日本語音声での時刻・話者・訳・原文を並べる。広告は原文だけ載せる"""
     lines = [tr.title, ""] if tr.title else []
     for it in tr.items:
         if it.skip and it.reason not in SKIP_LABEL:

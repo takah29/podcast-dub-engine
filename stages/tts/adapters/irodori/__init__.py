@@ -14,6 +14,8 @@ from .._voices import DESIGN_TEXT
 
 
 class AdapterImpl(TtsAdapter):
+    """Irodori-TTS で読み上げる"""
+
     STYLE = True
     ja_refs: frozenset[str] = frozenset()  # 日本語の手本のパス
     DEFAULTS = {

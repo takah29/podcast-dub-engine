@@ -22,11 +22,12 @@ def _numbers(words: list[str]) -> list[str]:
 
 
 def _similar(a: str, b: str) -> float:
+    """2つの名前の綴りの近さ(0〜1)"""
     return SequenceMatcher(a=_key([a]), b=_key([b]), autojunk=False).ratio()
 
 
-# 聞き間違えた綴り → 正しい綴り。names は正しい綴り、heard は「台本での綴り → 正しい綴り」
 def name_fixes(text: str, names: list[str], heard: dict[str, str]) -> dict[str, str]:
+    """聞き間違えた綴り → 正しい綴り。names は正しい綴り、heard は「台本での綴り → 正しい綴り」"""
     heard = {re.sub(r"['’]s$", "", was): now for was, now in heard.items()}
     out = {
         was: now
@@ -61,6 +62,7 @@ def name_fixes(text: str, names: list[str], heard: dict[str, str]) -> dict[str, 
 
 
 def fix_names(text: str, fixes: dict[str, str]) -> str:
+    """名前の聞き間違いを直す"""
     for was in sorted(fixes, key=len, reverse=True):
         text = re.sub(rf"\b{re.escape(was)}\b", fixes[was], text)
     return text

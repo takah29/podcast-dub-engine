@@ -11,10 +11,10 @@ from ._llm import BadAnswerError, LlmAdapter
 Done = dict[str, TranslationItem]
 
 
-# drafts があれば、下訳として話し言葉に整える
 def translate_turns(
     llm: LlmAdapter, turns: list[Turn], brief: Brief, drafts: dict[str, str] | None = None
 ) -> Done:
+    """drafts があれば、下訳として話し言葉に整える"""
     done: Done = {}
     for window in windows(llm, turns):
         _translate(llm, window, turns, done, brief, drafts or {})
@@ -23,6 +23,7 @@ def translate_turns(
 
 
 def windows(llm: LlmAdapter, turns: list[Turn]) -> list[list[Turn]]:
+    """発話を、一度に訳す分ずつに分ける"""
     out: list[list[Turn]] = []
     for t in turns:
         size = sum(len(x.text) for x in out[-1]) if out else 0
@@ -37,7 +38,6 @@ def windows(llm: LlmAdapter, turns: list[Turn]) -> list[list[Turn]]:
     return out
 
 
-# window の発話を訳して done に入れる。答えの形が合わなければ1発話ずつ聞き、それでもだめなら下訳を使う
 def _translate(
     llm: LlmAdapter,
     window: list[Turn],
@@ -46,6 +46,7 @@ def _translate(
     brief: Brief,
     drafts: dict[str, str],
 ) -> None:
+    """window の発話を訳して done に入れる。答えの形が合わなければ1発話ずつ聞き、それでもだめなら下訳を使う"""
     try:
         _ask_window(llm, window, turns, done, brief, drafts)
     except BadAnswerError as e:
@@ -71,6 +72,7 @@ def _ask_window(
     brief: Brief,
     drafts: dict[str, str],
 ) -> None:
+    """一度に訳す分を LLM に渡し、訳を受け取る"""
     a = turns.index(window[0])
     before = turns[max(0, a - llm.p["context_turns"]) : a]
     after = turns[a + len(window) :][: llm.p["lookahead_turns"]]
@@ -115,5 +117,6 @@ def _ask_window(
 
 
 def _idiom_note(t: Turn) -> str:
+    """言い回しの注を、質問に添える形にする"""
     notes = idiom_notes(t.text)
     return f"\n  言い回しの注: {'。'.join(notes)}" if notes else ""

@@ -23,8 +23,8 @@ MIN_SIMILAR = 0.4  # 長い食い違いは、綴りがこれより似ていな�
 MAX_RATE = 6.0  # 1秒あたりの語数。これより速くなる公式の語は使わない
 
 
-# VTT / SRT の本文
 def _cues(text: str) -> str:
+    """VTT / SRT の本文"""
     out: list[str] = []
     for block in re.split(r"\n\s*\n", text.replace("\r", "")):
         lines = block.strip().splitlines()
@@ -41,8 +41,8 @@ def _json(d) -> str:
     return "\n".join(str(s.get("body") or s.get("text") or "") for s in segs)
 
 
-# VTT / SRT / JSON(Podcasting 2.0)/ TXT から、話された言葉だけを取り出す
 def read_transcript(path: Path) -> str:
+    """VTT / SRT / JSON(Podcasting 2.0)/ TXT から、話された言葉だけを取り出す"""
     raw = path.read_text("utf-8-sig")
     if path.suffix.lower() == ".json":
         raw = _json(json.loads(raw))
@@ -67,8 +67,8 @@ def _spread(texts: list[str], start: float, end: float) -> list[Word]:
     ]
 
 
-# (新しい語の列, 一致の割合)
 def apply_transcript(words: list[Word], text: str) -> tuple[list[Word], float]:
+    """(新しい語の列, 一致の割合)"""
     toks = [t for t in text.split() if _key(t)]
     sm = SequenceMatcher(a=[_key(w.text) for w in words], b=[_key(t) for t in toks], autojunk=False)
     ops = sm.get_opcodes()

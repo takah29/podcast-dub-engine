@@ -34,9 +34,9 @@ class AdapterImpl(Adapter):
 """
 
 
-# 全ステージをダミーにしたエンジン。環境は、今の python への symlink で代用する
 @pytest.fixture
 def dummy(tmp_path, monkeypatch):
+    """全ステージをダミーにしたエンジン。環境は、今の python への symlink で代用する"""
     root = tmp_path / "bundle"
     for s in runner.STAGES:
         d = root / "stages" / s.name
@@ -150,8 +150,8 @@ def test_failure_then_resume(dummy, capsys):
 GPU_LOST = "parallel_for failed: cudaErrorInvalidDevice: invalid device ordinal"
 
 
-# はじめの times 回だけ失敗する adapter にする
 def fail_once(root, stage, message, times=1):
+    """はじめの times 回だけ失敗する adapter にする"""
     p = root / "stages" / stage / "adapters" / "dummy.py"
     p.write_text(
         p.read_text().replace(
@@ -330,8 +330,8 @@ def test_clean_environ_drops_system_cuda(tmp_path, monkeypatch):
     assert "LD_LIBRARY_PATH" not in clean_environ()
 
 
-# name で始まるファイルへの書き込みを、途中で失敗させる
 def _half_then_fail(monkeypatch, name: str) -> None:
+    """name で始まるファイルへの書き込みを、途中で失敗させる"""
     text = Path.write_text
 
     def write_text(self, s, *a, **k):

@@ -18,11 +18,13 @@ STAMP = ".dub-ready"
 
 
 class EnvError(RuntimeError):
-    pass
+    """環境が無いか、作れない"""
 
 
 @dataclass(frozen=True)
 class StageEnv:
+    """ステージを動かす Python 環境"""
+
     name: str
     project: Path  # pyproject.toml と uv.lock のある場所
     path: Path  # 仮想環境の場所
@@ -32,12 +34,14 @@ class StageEnv:
         return self.path / "bin" / "python"
 
     def lock_digest(self) -> str:
+        """依存関係の版を表すハッシュ"""
         h = hashlib.sha256()
         for f in ("pyproject.toml", "uv.lock"):
             h.update((self.project / f).read_bytes())
         return h.hexdigest()
 
     def ready(self) -> bool:
+        """今の版の環境が揃っているか"""
         stamp = self.path / STAMP
         return (
             self.python.exists()
@@ -51,6 +55,7 @@ def stage_dir(stage: str) -> Path:
 
 
 def resolve_env(stage: str, adapter: str) -> StageEnv:
+    """adapter を動かす環境"""
     own = stage_dir(stage) / "adapters" / adapter
     if (own / "pyproject.toml").is_file():
         name, project = f"{stage}--{adapter}", own
@@ -61,16 +66,16 @@ def resolve_env(stage: str, adapter: str) -> StageEnv:
     return StageEnv(name, project, env_root() / name)
 
 
-# adapter と、それが使う同じステージの adapter(pyproject.toml の tool.dub.needs)
 def needed_adapters(stage: str, adapter: str) -> list[str]:
+    """adapter と、それが使う同じステージの adapter(pyproject.toml の tool.dub.needs)"""
     conf = tomllib.loads(
         (resolve_env(stage, adapter).project / "pyproject.toml").read_text("utf-8")
     )
     return [adapter, *conf.get("tool", {}).get("dub", {}).get("needs", [])]
 
 
-# 呼び出し側の Python と CUDA の設定を、ステージに持ち込まない
 def clean_environ() -> dict[str, str]:
+    """呼び出し側の Python と CUDA の設定を、ステージに持ち込まない"""
     drop = ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME", "LD_LIBRARY_PATH")
     out = {k: v for k, v in os.environ.items() if k not in drop}
     libs = [
@@ -84,6 +89,7 @@ def clean_environ() -> dict[str, str]:
 
 
 def setup_env(env: StageEnv, log=print) -> None:
+    """環境を作る。揃っていれば何もしない"""
     if env.ready():
         log(f"[setup] {env.name}: 構築済み")
         return
@@ -102,8 +108,8 @@ def setup_env(env: StageEnv, log=print) -> None:
     (env.path / STAMP).write_text(env.lock_digest() + "\n")
 
 
-# torch に、この GPU 用の kernel が入っているかを確かめる
 def _verify(env: StageEnv) -> None:
+    """torch に、この GPU 用の kernel が入っているかを確かめる"""
     conf = tomllib.loads((env.project / "pyproject.toml").read_text("utf-8"))
     if not conf.get("tool", {}).get("dub", {}).get("cuda_torch"):
         return
@@ -121,6 +127,7 @@ def _verify(env: StageEnv) -> None:
 
 
 def fetch_models(stage: str, adapter: str, params: dict, log=print) -> None:
+    """adapter が使うモデルを取得する。取得済みなら、確認だけで終わる"""
     env = resolve_env(stage, adapter)
     boot = Path(__file__).with_name("_stage_boot.py")
     cmd = [str(env.python), str(boot), "--stage-dir", str(stage_dir(stage)), "--fetch", adapter]
@@ -129,8 +136,8 @@ def fetch_models(stage: str, adapter: str, params: dict, log=print) -> None:
         raise EnvError(f"{stage} ({adapter}): モデルを取得できませんでした(上のメッセージを参照)")
 
 
-# 選べる adapter の名前 → ステージの名前
 def adapter_stages() -> dict[str, str]:
+    """選べる adapter の名前 → ステージの名前"""
     out = {}
     for f in sorted((bundle_root() / "stages").glob("*/adapters/[!_.]*")):
         if f.suffix == ".py" or (f / "__init__.py").is_file():
@@ -144,6 +151,7 @@ def adapter_stages() -> dict[str, str]:
 
 
 def setup_all(config: Config, log=print, models: bool = True) -> None:
+    """設定にある adapter の環境とモデルを、すべて揃える"""
     done: set[str] = set()
     for stage, sc in config.stages.items():
         for name in needed_adapters(stage, sc.adapter):

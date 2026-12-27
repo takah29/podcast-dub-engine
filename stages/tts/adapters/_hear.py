@@ -13,6 +13,8 @@ SR = 16000
 
 
 class AdapterImpl(Adapter):
+    """読み上げた音声を書き取る"""
+
     DEFAULTS = {"model": "", "paths": []}
 
     def run(self, ctx: StageContext) -> None:

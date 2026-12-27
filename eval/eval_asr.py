@@ -23,6 +23,7 @@ from dub_eval.wer import (
 
 
 def run(args: list[str]) -> None:
+    """候補ごとに認識する。引数は候補名か、`@` で始まる回の名前"""
     only = [a for a in args if not a.startswith("@")]
     eps = [a[1:] for a in args if a.startswith("@")]
     preps = {ep: prepared(ep) for ep in episodes() if not eps or ep_name(ep) in eps}
@@ -40,6 +41,7 @@ def run(args: list[str]) -> None:
 
 
 def score() -> None:
+    """認識の結果を採点する"""
     rules = Rules.load()
     opt = frozenset(p.replace(" ", "_") for p in rules.optional)
     f = RUNS / "terms.json"

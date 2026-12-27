@@ -13,23 +13,28 @@ from .paths import bundle_root, selected_path
 
 
 class StageConfig(BaseModel):
+    """1ステージの adapter とパラメータ"""
+
     model_config = ConfigDict(extra="forbid")
     adapter: str
     params: dict[str, Any] = Field(default_factory=dict)
 
 
 class Config(BaseModel):
+    """全ステージの設定"""
+
     model_config = ConfigDict(extra="forbid")
     stages: dict[str, StageConfig]
 
 
-# キー順によらないハッシュ
 def digest(obj: Any) -> str:
+    """キー順によらないハッシュ"""
     raw = json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
 def _merge(base: dict, over: dict) -> dict:
+    """既定の設定に、差分の設定を重ねる"""
     out = dict(base)
     for name, o in over.items():
         o = o or {}
@@ -51,21 +56,21 @@ def _default() -> dict:
     return yaml.safe_load((bundle_root() / "configs" / "default.yaml").read_text("utf-8"))
 
 
-# `dub setup <adapter>` で選んだもの(ステージ名 → adapter 名)
 def load_selected() -> dict[str, str]:
+    """`dub setup <adapter>` で選んだもの(ステージ名 → adapter 名)"""
     p = selected_path()
     return (yaml.safe_load(p.read_text("utf-8")) if p.exists() else None) or {}
 
 
-# 既定と違うものだけを残す
 def save_selected(selected: dict[str, str]) -> None:
+    """既定と違うものだけを残す"""
     base = _default()["stages"]
     selected = {k: v for k, v in selected.items() if v != base[k]["adapter"]}
     write_atomic(selected_path(), yaml.safe_dump(selected))
 
 
-# 既定の設定に、選んだ adapter と `path` の設定を順に重ねる
 def load_config(path: str | Path | None = None, selected: dict[str, str] | None = None) -> Config:
+    """既定の設定に、選んだ adapter と `path` の設定を順に重ねる"""
     base = _default()
     selected = load_selected() if selected is None else selected
     base = {"stages": _merge(base["stages"], {k: {"adapter": v} for k, v in selected.items()})}

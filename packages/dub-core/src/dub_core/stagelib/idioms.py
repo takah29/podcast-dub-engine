@@ -64,4 +64,5 @@ _COMPILED = [(re.compile(rf"\b(?:{k})", re.IGNORECASE), v) for k, v in _NOTES.it
 
 
 def idiom_notes(text: str) -> list[str]:
+    """text に出てくる言い回しの注。無ければ空"""
     return [note for pat, note in _COMPILED if pat.search(text)]

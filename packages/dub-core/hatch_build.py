@@ -9,6 +9,8 @@ SKIP_DIRS = {".venv", "__pycache__", ".pytest_cache", ".ruff_cache"}
 
 
 class BundleHook(BuildHookInterface):
+    """stages/ と configs/ をパッケージに入れる"""
+
     def initialize(self, version, build_data):
         if version == "editable":  # リポジトリを直接参照する
             return

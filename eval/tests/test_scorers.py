@@ -9,9 +9,9 @@ GOOD = "中央銀行は先週、金利を0.5パーセント引き上げました
 BAD = "猫は昨日、公園で魚を食べました。"
 
 
-# LibriSpeech (CC BY 4.0) の音声: 話者1を2本、話者2を1本、話者1に雑音を足したもの
 @pytest.fixture(scope="session")
 def voices(tmp_path_factory):
+    """LibriSpeech (CC BY 4.0) の音声: 話者1を2本、話者2を1本、話者1に雑音を足したもの"""
     d = tmp_path_factory.mktemp("v")
     base = "https://huggingface.co/datasets/Narsil/asr_dummy/resolve/main/"
     out = {}

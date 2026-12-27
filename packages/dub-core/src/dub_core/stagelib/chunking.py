@@ -3,8 +3,8 @@ from __future__ import annotations
 from ..schemas import Span
 
 
-# 発話区間を max_len 秒以下にまとめる。切れ目は区間の間だけ。余白 pad は、隣との中点を越えない
 def speech_chunks(segments: list[Span], max_len: float, pad: float = 0.2) -> list[Span]:
+    """発話区間を max_len 秒以下にまとめる。切れ目は区間の間だけ。余白 pad は、隣との中点を越えない"""
     segs = sorted((s for s in segments if s.end > s.start), key=lambda s: s.start)
     groups: list[tuple[int, int]] = []
     for i, s in enumerate(segs):

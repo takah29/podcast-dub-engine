@@ -9,10 +9,10 @@ from ._llm import LlmAdapter, split_script
 from ._polish import Done
 
 
-# 訳した台本から、要点と目次を作る
 def make_outline(
     llm: LlmAdapter, turns: list[Turn], done: Done, speakers: list[SpeakerStyle]
 ) -> tuple[list[Point], list[Chapter]]:
+    """訳した台本から、要点と目次を作る"""
     names = {s.speaker: s.name for s in speakers}
     said = [t for t in turns if not done[t.id].skip]
     lines = [
@@ -38,6 +38,8 @@ def make_outline(
 def _outline_part(
     llm: LlmAdapter, said: list[Turn], lines: list[str], part: range, whole: bool
 ) -> dict:
+    """台本の一部から、要点と目次を作る"""
+
     def check(d: dict) -> str | None:
         for x in d["points"]:  # 文の終わりに書かれた、行の番号
             x["text"] = re.sub(r"\s*\[[\d,、 〜~-]+\]", "", x["text"]).strip()
@@ -66,8 +68,8 @@ def _outline_part(
     return d
 
 
-# 分けて作った要点から、回全体の要点を選ぶ
 def _pick_points(llm: LlmAdapter, points: list[dict]) -> list[dict]:
+    """分けて作った要点から、回全体の要点を選ぶ"""
     n = llm.p["points"]
     if len(points) <= n:
         return points

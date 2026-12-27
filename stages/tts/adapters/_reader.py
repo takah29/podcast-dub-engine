@@ -21,11 +21,13 @@ CUT_RETRIES = 2  # 途切れた文を読み直す回数
 CACHE = "tts/_cache.json"  # 文ごとの記録(鍵と結果)
 
 
-# 全文を読んでから、まとめて聞き取って検査し、読み違えた文だけを読み直す。
-# 不合格のままでも、いちばん良かったものを使う
 class Reader:
-    # standard: 話者 → 標準音声の手本
+    """全文を読んでから、まとめて聞き取って検査し、読み違えた文だけを読み直す。
+    不合格のままでも、いちばん良かったものを使う
+    """
+
     def __init__(self, tts: TtsModel, jobs: list[Job], standard: dict[str, Ref]):
+        """standard: 話者 → 標準音声の手本"""
         self.tts, self.ctx, self.p = tts, tts.ctx, tts.p
         self.jobs, self.standard = jobs, standard
         self.rels = [f"tts/{j.utt_id}_{j.index:02d}.wav" for j in jobs]
@@ -63,8 +65,8 @@ class Reader:
         self._remove_unused()
         return [TtsSegment.model_validate(r["segment"]) for r in self.done]
 
-    # 前回の記録のうち、鍵と音声がそろっているもの。ほかは空の記録にする
     def _reusable(self) -> list[dict]:
+        """前回の記録のうち、鍵と音声がそろっているもの。ほかは空の記録にする"""
         cache, out = self._load(), []
         for rel, key in zip(self.rels, self._keys(), strict=True):
             r = cache.get(rel)
@@ -75,6 +77,7 @@ class Reader:
         return out
 
     def _load(self) -> dict[str, dict]:
+        """前回の記録。壊れていれば空"""
         path = self.ctx.path(CACHE)
         if not path.exists():
             return {}
@@ -88,8 +91,8 @@ class Reader:
         cache = dict(zip(self.rels, self.done, strict=True))
         write_atomic(self.ctx.path(CACHE), json.dumps(cache, ensure_ascii=False))
 
-    # 文ごとの使い回しの鍵。続けて読む前の文の鍵も含む
     def _keys(self) -> list[str]:
+        """文ごとの使い回しの鍵。続けて読む前の文の鍵も含む"""
         p = {k: v for k, v in self.p.items() if k not in NOT_IN_KEY}
         # 記録の形が違うものは使わない
         fields = sorted(TtsSegment.model_fields) + sorted(TtsTry.model_fields)
@@ -103,8 +106,8 @@ class Reader:
             out.append(hashlib.sha256(raw.encode() + ref).hexdigest())
         return out
 
-    # 1文を読む。途切れたら、すぐに読み直す
     def _read_once(self, i: int, n: int) -> None:
+        """1文を読む。途切れたら、すぐに読み直す"""
         job, prev = self.jobs[i], self._prev(self.jobs[i])
         ref_path = self.ctx.path(job.ref.path)
         best: np.ndarray | None = None
@@ -124,8 +127,8 @@ class Reader:
         self.done[i]["tries"].append(TtsTry(duration=len(best) / sr, cuts=cuts).model_dump())
         self._save()
 
-    # 続きとして読ませる、前の文の(音声, 文)
     def _prev(self, job: Job) -> tuple[str, str] | None:
+        """続きとして読ませる、前の文の(音声, 文)"""
         if job.prev is None:
             return None
         text = self.jobs[job.prev].text
@@ -135,8 +138,8 @@ class Reader:
             return None
         return path, text
 
-    # (文の番号, 読んだ回)の音声を聞き取り、読みの違いを記録する
     def _check(self, unheard: list[tuple[int, int]]) -> None:
+        """(文の番号, 読んだ回)の音声を聞き取り、読みの違いを記録する"""
         paths = [try_path(self.rels[i], n) for i, n in unheard]
         texts = hear(self.ctx, self.p["judge"], paths)
         for (i, n), heard in zip(unheard, texts, strict=True):
@@ -148,8 +151,8 @@ class Reader:
                 why.append("長すぎる")
             t.update(heard=heard, cer=c, why="、".join(why))
 
-    # 使う音声を決めて記録する。読み直すなら、何もしない
     def _settle(self, i: int) -> None:
+        """使う音声を決めて記録する。読み直すなら、何もしない"""
         job, rel, tries = self.jobs[i], self.rels[i], self.done[i]["tries"]
         best = min(range(len(tries)), key=lambda n: tries[n]["cer"])
         t = tries[best]
@@ -177,24 +180,25 @@ class Reader:
         ).model_dump()
 
     def _remove_unused(self) -> None:
+        """使わなかった音声を消す"""
         keep = {*self.rels, CACHE}
         for f in self.ctx.path("tts").iterdir():
             if f"tts/{f.name}" not in keep:
                 f.unlink()
 
 
-# n 回目に読んだ音声
 def try_path(rel: str, n: int) -> str:
+    """n 回目に読んだ音声"""
     return f"{rel.removesuffix('.wav')}.{n}.wav"
 
 
-# 記録が指す音声
 def files(rel: str, r: dict) -> list[str]:
+    """記録が指す音声"""
     return [rel] if r["segment"] else [try_path(rel, n) for n in range(len(r["tries"]))]
 
 
-# 一番良い音声。検査がまだなら、最初に読んだもの
 def best_path(rel: str, r: dict) -> str:
+    """一番良い音声。検査がまだなら、最初に読んだもの"""
     if r["segment"]:
         return rel
     cers = [float("inf") if t["cer"] is None else t["cer"] for t in r["tries"]]

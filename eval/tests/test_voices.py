@@ -155,8 +155,9 @@ def test_remembered_voices_do_not_collide(tmp_path):
 TONE = 0.3 * np.sign(np.sin(2 * np.pi * 120 * np.arange(48000 * 2) / 48000)).astype(np.float32)
 
 
-# 同梱の声を手本にしたときだけ、正しく読めるモデル
 class OnlyBundledWorks(Fake):
+    """同梱の声を手本にしたときだけ、正しく読めるモデル"""
+
     def synthesize(self, job, ref_wav, seed, prev=None):
         self.good = Path(ref_wav).suffix == ".flac"
         return TONE, 48000

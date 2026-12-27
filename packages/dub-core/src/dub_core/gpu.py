@@ -9,6 +9,7 @@ from pathlib import Path
 
 
 def _descendants(root: int) -> set[int]:
+    """プロセスと、その子孫の番号"""
     children: dict[int, list[int]] = {}
     for p in Path("/proc").iterdir():
         if p.name.isdigit():
@@ -27,6 +28,8 @@ def _descendants(root: int) -> set[int]:
 
 
 class VramMonitor(threading.Thread):
+    """プロセスが使う GPU メモリの最大値を測る"""
+
     def __init__(self, pid: int, interval: float = 0.5):
         super().__init__(daemon=True)
         self.pid, self.interval = pid, interval

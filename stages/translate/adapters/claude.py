@@ -7,6 +7,8 @@ from ._common import COMMON_DEFAULTS, TranslateAdapter
 
 
 class AdapterImpl(TranslateAdapter):
+    """Claude API で訳す"""
+
     DEFAULTS = {
         **COMMON_DEFAULTS,
         "model": "claude-opus-5-5",

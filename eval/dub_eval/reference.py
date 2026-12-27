@@ -8,6 +8,8 @@ from pathlib import Path
 
 @dataclass
 class Line:
+    """公式文字起こしの、1人の発言"""
+
     speaker: str
     text: str
 
@@ -26,8 +28,8 @@ def _clean(text: str) -> str:
     return " ".join(_STAGE.sub(" ", text).split())
 
 
-# `SMITH: …` の形。初出のフルネームを、以降の姓にそろえる
 def parse_npr(text: str) -> list[Line]:
+    """`SMITH: …` の形。初出のフルネームを、以降の姓にそろえる"""
     out: list[Line] = []
     for raw in text.splitlines():
         line = raw.strip()
@@ -43,8 +45,8 @@ def parse_npr(text: str) -> list[Line]:
     return [x for x in out if x.text]
 
 
-# `TRANSCRIPT` の後に、話者名だけの行と発言の行が続く形
 def parse_bbc(text: str) -> list[Line]:
+    """`TRANSCRIPT` の後に、話者名だけの行と発言の行が続く形"""
     lines = text.split("\nTRANSCRIPT\n", 1)[-1].splitlines()
     lines = [x.strip() for x in lines if x.strip() and not x.startswith("Note:")]
     out: list[Line] = []
@@ -74,6 +76,7 @@ def parse_bbc(text: str) -> list[Line]:
 
 
 def load_reference(episode: Path) -> list[Line] | None:
+    """公式文字起こしを、発言の並びとして読む"""
     raw = episode / "transcript_raw.txt"
     if not raw.exists():
         return None
@@ -81,8 +84,8 @@ def load_reference(episode: Path) -> list[Line] | None:
     return parse_bbc(text) if "\nTRANSCRIPT\n" in text else parse_npr(text)
 
 
-# 認識結果の各発話に、公式文字起こしの対応する部分を割り当てる
 def spans_for_turns(turns: list[str], reference: str) -> list[str]:
+    """認識結果の各発話に、公式文字起こしの対応する部分を割り当てる"""
 
     def norm(w: str) -> str:
         return re.sub(r"[^a-z0-9]", "", w.lower())

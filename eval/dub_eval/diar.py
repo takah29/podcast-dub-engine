@@ -11,13 +11,13 @@ from .reference import Line
 
 
 def _annotation(segs: list[DiarSegment]) -> Annotation:
+    """話者ラベル付きの区間を、pyannote の形にする"""
     a = Annotation()
     for i, s in enumerate(segs):
         a[Segment(s.start, s.end), i] = s.speaker
     return a
 
 
-# collar は境界の片側の秒数。regions があれば、その範囲だけを採点する
 def der(
     ref: list[DiarSegment],
     hyp: list[DiarSegment],
@@ -26,6 +26,7 @@ def der(
     duration: float | None = None,
     regions: list[tuple[float, float]] | None = None,
 ) -> dict[str, float]:
+    """collar は境界の片側の秒数。regions があれば、その範囲だけを採点する"""
     m = DiarizationErrorRate(collar=2 * collar, skip_overlap=skip_overlap)
     end = duration or max([s.end for s in ref + hyp], default=0.0)
     d = m(
@@ -45,8 +46,8 @@ def der(
     }
 
 
-# 文字起こしと一致した単語に、正しい話者を付けて返す
 def label_words(words: list[Word], ref: list[Line]) -> list[Word]:
+    """文字起こしと一致した単語に、正しい話者を付けて返す"""
 
     def norm(s: str) -> str:
         return "".join(c for c in s.lower() if c.isalnum())
@@ -65,6 +66,7 @@ def label_words(words: list[Word], ref: list[Line]) -> list[Word]:
 def reference_segments(
     truth: list[Word], join: float = 0.6, region_gap: float = 3.0
 ) -> tuple[list[DiarSegment], list[tuple[float, float]]]:
+    """単語の話者から、DER 用の正解の区間と、採点する範囲を作る"""
     segs: list[DiarSegment] = []
     regions: list[tuple[float, float]] = []
     for w in truth:
@@ -79,8 +81,8 @@ def reference_segments(
     return segs, regions
 
 
-# 話者を取り違えた単語の割合と、取り違えの一覧 (時刻, 語, 正解, 判定)
 def word_speaker_errors(truth: list[Word], got: list[Word]) -> tuple[float, list[tuple]]:
+    """話者を取り違えた単語の割合と、取り違えの一覧 (時刻, 語, 正解, 判定)"""
     by_time = {(round(w.start, 3), w.text.strip()): w.speaker for w in got}
     pairs = [(w, by_time.get((round(w.start, 3), w.text.strip()))) for w in truth]
     names = sorted({w.speaker for w, _ in pairs})

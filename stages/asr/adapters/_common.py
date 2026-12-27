@@ -16,19 +16,20 @@ MIN_MATCH = 0.6  # 公式文字起こしとの一致がこれより低ければ�
 
 
 class ChunkedAsr(Adapter):
+    """無音で区切った区間ごとに認識する"""
+
     max_chunk_sec = 28.0
 
-    # モデルを読み込み、モデル名を返す
     @abstractmethod
     def load(self, ctx: StageContext) -> str:
-        pass
+        """モデルを読み込み、モデル名を返す"""
 
-    # 1区間を認識する。時刻は区間の先頭からの秒
     @abstractmethod
     def transcribe(self, audio: np.ndarray) -> list[Word]:
-        pass
+        """1区間を認識する。時刻は区間の先頭からの秒"""
 
     def chunks(self, ctx: StageContext) -> Iterator[tuple[Span, np.ndarray]]:
+        """認識する区間"""
         audio, _ = sf.read(ctx.path("audio_16k.wav"), dtype="float32")
         vad = Vad.load(ctx.path("vad.json"))
         for c in speech_chunks(vad.segments, self.max_chunk_sec):
@@ -59,8 +60,8 @@ class ChunkedAsr(Adapter):
         ctx.result.models = [name]
         ctx.result.metrics = {"words": sum(len(s.words) for s in segs), "source": source}
 
-    # 公式文字起こしがあれば、認識結果の時刻に当てはめる
     def _official(self, ctx: StageContext, segs: list[AsrSegment]) -> tuple[str, list[AsrSegment]]:
+        """公式文字起こしがあれば、認識結果の時刻に当てはめる"""
         if not ctx.meta.transcript_path:
             return "asr", segs
         heard = [w for s in segs for w in s.words]

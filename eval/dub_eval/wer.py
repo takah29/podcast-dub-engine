@@ -16,6 +16,8 @@ _RULES = Path(__file__).resolve().parent.parent / "wer_rules.yaml"
 
 @dataclass(frozen=True)
 class Rules:
+    """WER の正規化の規則"""
+
     fillers: frozenset[str] = frozenset()
     optional: tuple[str, ...] = ()
 
@@ -26,10 +28,12 @@ class Rules:
 
 
 def raw_tokens(text: str) -> list[str]:
+    """正規化前の WER 用。大文字小文字と句読点だけを無視する"""
     return re.sub(r"[^\w\s']", " ", text.lower()).split()
 
 
 def normalize(text: str, rules: Rules) -> list[str]:
+    """正解と認識結果の両方に同じようにかける正規化"""
     toks = [t for t in _whisper(text).split() if t not in rules.fillers]
     toks = [t for i, t in enumerate(toks) if i == 0 or t != toks[i - 1]]
     s = " ".join(toks)
@@ -49,11 +53,12 @@ class WerResult:
 
     @property
     def wer(self) -> float:
+        """rules を渡すと正規化後、渡さなければ正規化前の WER"""
         return (self.sub + self.dele + self.ins) / max(self.ref_words, 1)
 
 
-# 編集距離で対応付ける。optional の語の脱落・挿入は誤りに数えない
 def align(ref: list[str], hyp: list[str], optional: frozenset[str] = frozenset()) -> WerResult:
+    """編集距離で対応付ける。optional の語の脱落・挿入は誤りに数えない"""
     import numpy as np
 
     indel, sub = 1000, 1001
@@ -94,16 +99,16 @@ def align(ref: list[str], hyp: list[str], optional: frozenset[str] = frozenset()
     return res
 
 
-# rules を渡すと正規化後、渡さなければ正規化前の WER
 def wer(ref: str, hyp: str, rules: Rules | None = None) -> WerResult:
+    """rules を渡すと正規化後、渡さなければ正規化前の WER"""
     if rules is None:
         return align(raw_tokens(ref), raw_tokens(hyp))
     opt = frozenset(p.replace(" ", "_") for p in rules.optional)
     return align(normalize(ref, rules), normalize(hyp, rules), opt)
 
 
-# b にだけある、min_run 語以上の続き。(a での位置, b での開始, 終了)
 def _extra_runs(a: list[str], b: list[str], min_run: int) -> list[tuple[int, int, int]]:
+    """b にだけある、min_run 語以上の続き。(a での位置, b での開始, 終了)"""
     ops = SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes()
     return [
         (a1, b1, b2)
@@ -112,10 +117,10 @@ def _extra_runs(a: list[str], b: list[str], min_run: int) -> list[tuple[int, int
     ]
 
 
-# 半数を超える候補が同じ位置で出した、公式に無い語を除く。(除いた後の認識結果, 除いた文面)
 def drop_untranscribed(
     ref: list[str], hyps: dict[str, list[str]], min_run: int = 5
 ) -> tuple[dict[str, list[str]], list[str]]:
+    """半数を超える候補が同じ位置で出した、公式に無い語を除く。(除いた後の認識結果, 除いた文面)"""
     runs = [(n, *r) for n, h in hyps.items() for r in _extra_runs(ref, h, min_run)]
     cut: dict[str, set[int]] = {n: set() for n in hyps}
     texts: dict[int, str] = {}
@@ -134,16 +139,16 @@ def drop_untranscribed(
     return kept, [texts[k] for k in sorted(texts)]
 
 
-# 発話区間(余白 margin 秒)にかからない単語の数
 def silence_insertions(words: list[Word], speech: list[Span], margin: float = 0.2) -> int:
+    """発話区間(余白 margin 秒)にかからない単語の数"""
     return sum(
         not any(w.end > s.start - margin and w.start < s.end + margin for s in speech)
         for w in words
     )
 
 
-# 固有名詞のうち、認識結果に出たものの割合と、落とした語
 def term_recall(terms: list[str], hyp: str, rules: Rules) -> tuple[float, list[str]]:
+    """固有名詞のうち、認識結果に出たものの割合と、落とした語"""
     text = f" {' '.join(normalize(hyp, rules))} "
     missed = [t for t in terms if f" {' '.join(normalize(t, rules))} " not in text]
     return 1 - len(missed) / max(len(terms), 1), missed

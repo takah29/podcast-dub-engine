@@ -10,8 +10,8 @@ from dub_core.schemas import StageResult
 from dub_core.stage_api import StageContext
 
 
-# このステージの adapter を、別の環境のプロセスで動かす
 def spawn(ctx: StageContext, env: StageEnv, adapter: str, params: dict) -> StageResult:
+    """このステージの adapter を、別の環境のプロセスで動かす"""
     req = ctx.req.model_copy(update={"adapter": adapter, "params": params})
     boot = Path(dub_core.__file__).with_name("_stage_boot.py")
     with tempfile.TemporaryDirectory(prefix="dub-") as tmp:
@@ -22,7 +22,7 @@ def spawn(ctx: StageContext, env: StageEnv, adapter: str, params: dict) -> Stage
         return StageResult.load(f"{tmp}/result.json")
 
 
-# 読み上げた音声を、asr の環境とモデルで書き取る
 def hear(ctx: StageContext, model: str, paths: list[str]) -> list[str]:
+    """読み上げた音声を、asr の環境とモデルで書き取る"""
     env = resolve_env("asr", "cohere")
     return spawn(ctx, env, "_hear", {"model": model, "paths": paths}).metrics["heard"]

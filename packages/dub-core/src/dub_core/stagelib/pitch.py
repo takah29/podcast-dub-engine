@@ -6,20 +6,20 @@ LOW, HIGH = 65.0, 400.0
 HOP = 0.02
 
 
-# 声の高さの中央値(Hz)。測れる所が少なければ None
 def median_pitch(x: np.ndarray, sr: int) -> float | None:
+    """声の高さの中央値(Hz)。測れる所が少なければ None"""
     f0 = pitch_track(x, sr)
     return float(np.median(f0)) if len(f0) >= 5 else None
 
 
-# 声が出ている 20ms ごとの高さ(Hz)
 def pitch_track(x: np.ndarray, sr: int) -> np.ndarray:
+    """声が出ている 20ms ごとの高さ(Hz)"""
     f0, _ = _frames(x, sr)
     return f0[f0 > 0]
 
 
-# 20ms ごとの高さ(Hz。声が無ければ 0)と、音の強さ
 def _frames(x: np.ndarray, sr: int) -> tuple[np.ndarray, np.ndarray]:
+    """20ms ごとの高さ(Hz。声が無ければ 0)と、音の強さ"""
     step = max(1, sr // 8000)
     x = np.asarray(x, dtype=np.float32)
     x = x[: len(x) // step * step].reshape(-1, step).mean(1)  # 間引く
@@ -49,6 +49,6 @@ def _frames(x: np.ndarray, sr: int) -> tuple[np.ndarray, np.ndarray]:
     return f0, power
 
 
-# 2つの高さの隔たり(オクターブ)。測れなければ 0
 def octaves(a: float | None, b: float | None) -> float:
+    """2つの高さの隔たり(オクターブ)。測れなければ 0"""
     return abs(float(np.log2(a / b))) if a and b else 0.0

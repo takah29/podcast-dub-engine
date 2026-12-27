@@ -48,20 +48,20 @@ def _ask_once(source: str, one: str, two: str, ask: Callable[[str], str]) -> tup
     raise ValueError("判定 LLM の出力を3回とも解釈できませんでした")
 
 
-# a の得点(勝ち 1、引き分け 0.5、負け 0)と理由。順序を入れ替えて2回聞く
 def compare(source: str, a: str, b: str, ask: Callable[[str], str]) -> tuple[float, list[str]]:
+    """a の得点(勝ち 1、引き分け 0.5、負け 0)と理由。順序を入れ替えて2回聞く"""
     w1, r1 = _ask_once(source, a, b, ask)
     w2, r2 = _ask_once(source, b, a, ask)
     votes = {1: 1, 2: -1, 0: 0}[w1] + {1: -1, 2: 1, 0: 0}[w2]
     return (1.0 if votes > 0 else 0.0 if votes < 0 else 0.5), [r1, r2]
 
 
-# windows は {"source": 原文の台本, "outputs": {候補名: 訳の台本}} の列
 def tournament(
     windows: list[dict],
     ask: Callable[[str], str],
     rng: random.Random | None = None,
 ) -> dict[str, dict]:
+    """windows は {"source": 原文の台本, "outputs": {候補名: 訳の台本}} の列"""
     rng = rng or random.Random(0)
     score: dict[str, list[float]] = {}
     reasons: dict[str, list[str]] = {}

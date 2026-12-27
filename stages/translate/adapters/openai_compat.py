@@ -7,6 +7,8 @@ from ._common import COMMON_DEFAULTS, TranslateAdapter
 
 
 class AdapterImpl(TranslateAdapter):
+    """OpenAI 互換の API で訳す"""
+
     DEFAULTS = {
         **COMMON_DEFAULTS,
         "base_url": "http://127.0.0.1:8080/v1",

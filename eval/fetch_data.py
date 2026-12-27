@@ -50,6 +50,7 @@ def get(url: str) -> bytes:
 
 
 def to_text(page: str) -> str:
+    """HTML から文章を取り出す"""
     page = re.sub(r"(?is)<(script|style|nav|footer|header)[^>]*>.*?</\1>", " ", page)
     page = re.sub(r"(?i)</(p|div|li|h\d)>|<br[^>]*>", "\n", page)
     lines = html.unescape(re.sub(r"<[^>]+>", " ", page)).split("\n")

@@ -20,10 +20,10 @@ def _tag(name: str, body: str = "", **attrs: str) -> str:
     return f"<|plamo:tag|>{name}{keys}<|plamo:msg|>{body}"
 
 
-# PFML3 形式。順番は dataset, context, 訳済みの対, glossary, input, output
 def build_prompt(
     text: str, history: list[tuple[str, str]], context: str, glossary: dict[str, str], form: str
 ) -> str:
+    """PFML3 形式。順番は dataset, context, 訳済みの対, glossary, input, output"""
     out = _tag("dataset", "translation")
     if context:
         out += _tag("context", context)
@@ -36,8 +36,8 @@ def build_prompt(
     return out + _tag("input", text, lang="en") + _tag("output", lang="ja", **attrs)
 
 
-# 姓名の表記から、名と姓だけの表記を作る
 def name_parts(names: dict[str, str]) -> dict[str, str]:
+    """姓名の表記から、名と姓だけの表記を作る"""
     out: dict[str, str] = {}
     for en, ja in names.items():
         words, kana = en.split(), ja.split("・")
@@ -47,6 +47,8 @@ def name_parts(names: dict[str, str]) -> dict[str, str]:
 
 
 class AdapterImpl(LlamaCpp):
+    """PLaMo で下訳を作り、LLM で話し言葉に整える"""
+
     DEFAULTS = {
         **LlamaCpp.DEFAULTS,
         "plamo_repo": "pfnet/plamo-3-translate-8b-GGUF",
@@ -66,6 +68,7 @@ class AdapterImpl(LlamaCpp):
         return f"{self.p['plamo_repo']}/{self.p['plamo_file']} + {started}({how})"
 
     def translate_all(self, turns: list[Turn], brief: Brief) -> Done:
+        """PLaMo で全発話を下訳し、設定に応じて仕上げと見直しをする"""
         self.stop()
         p = self.p
         server = LlamaServer(
@@ -85,8 +88,8 @@ class AdapterImpl(LlamaCpp):
             for k, v in drafts.items()
         }
 
-    # 人名のカタカナ。名前だけを訳させ、同じ綴りなら同じ表記にする
     def _katakana(self, url: str, brief: Brief) -> dict[str, str]:
+        """人名のカタカナ。名前だけを訳させ、同じ綴りなら同じ表記にする"""
         names = dict.fromkeys([*brief.english.values(), *brief.persons])
         got = {
             en: self._complete(url, build_prompt(en, [], "", {}, self.p["form"]))
@@ -102,6 +105,7 @@ class AdapterImpl(LlamaCpp):
         return got
 
     def _drafts(self, url: str, turns: list[Turn], brief: Brief) -> dict[str, str]:
+        """全発話の下訳"""
         m = self.ctx.meta
         who = "、".join(
             f"{s.name}({s.role})" if s.role else s.name for s in brief.speakers if s.name
@@ -123,6 +127,7 @@ class AdapterImpl(LlamaCpp):
         return out
 
     def _complete(self, url: str, prompt: str) -> str:
+        """PLaMo に1回問い合わせる"""
         body = {
             "prompt": prompt,
             "temperature": 0,

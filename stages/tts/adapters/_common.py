@@ -9,8 +9,9 @@ from ._reader import Reader
 from ._voices import fill_presets, given_voices, standard_refs, voice_ref
 
 
-# 翻訳を1文ずつ読み上げる
 class TtsAdapter(TtsModel):
+    """翻訳を1文ずつ読み上げる"""
+
     def run(self, ctx: StageContext) -> None:
         self.ctx = ctx
         speaker = {t.id: t.speaker for t in Turns.load(ctx.path("turns.json")).turns}
@@ -25,10 +26,10 @@ class TtsAdapter(TtsModel):
         jobs = self._jobs(tr, speaker, refs, voices)
         self._report(Reader(self, jobs, standard).read())
 
-    # モデルを読み込み、話者ごとの手本、声の指定、標準音声を決める
     def _prepare(
         self, refs: dict[str, Ref], names: dict[str, str], weight: dict[str, float]
     ) -> tuple[dict[str, Ref], dict[str, dict], dict[str, Ref]]:
+        """モデルを読み込み、話者ごとの手本、声の指定、標準音声を決める"""
         voices = given_voices(self, sorted(refs), names)
         if self.p["default_voice"] == "preset":
             fill_presets(self, voices, refs, names, weight)
@@ -46,10 +47,10 @@ class TtsAdapter(TtsModel):
                 refs[spk] = voice_ref(self, spk, v)
         return refs, voices, standard
 
-    # 読み上げる文の一覧
     def _jobs(
         self, tr: Translation, speaker: dict[str, str], refs: dict[str, Ref], voices: dict
     ) -> list[Job]:
+        """読み上げる文の一覧"""
         jobs: list[Job] = []
         for it in tr.items:
             if it.skip:
@@ -65,8 +66,8 @@ class TtsAdapter(TtsModel):
                 jobs.append(job)
         return jobs
 
-    # 検査の結果をまとめる
     def _report(self, segments: list[TtsSegment]) -> None:
+        """検査の結果をまとめる"""
         ctx, judge = self.ctx, self.p["judge"]
         Qc(model=self.name, judge=judge, threshold=self.p["cer_threshold"], segments=segments).save(
             ctx.path("qc.json")

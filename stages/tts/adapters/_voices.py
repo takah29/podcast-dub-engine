@@ -26,14 +26,12 @@ DESIGN_TEXT = (
 )
 
 
-# 同梱の声。(読んでいる文, 名前 → 高さなど)
 def load_presets() -> tuple[str, dict[str, dict]]:
+    """同梱の声。(読んでいる文, 名前 → 高さなど)"""
     d = yaml.safe_load((VOICES_DIR / "voices.yaml").read_text("utf-8"))
     return d["text"], d["voices"]
 
 
-# よく話す人から順に、高さの近い、空いている声を選ぶ。低い声と高い声は分けて扱う。
-# prefer は優先する声、taken は使用中の声と話す量。空きが無ければ、最も話さない人の声を使い回す
 def assign_presets(
     pitches: dict[str, float | None],
     weight: dict[str, float],
@@ -41,6 +39,9 @@ def assign_presets(
     prefer: frozenset[str] = frozenset(),
     taken: dict[str, float] | None = None,
 ) -> dict[str, str]:
+    """よく話す人から順に、高さの近い、空いている声を選ぶ。低い声と高い声は分けて扱う。
+    prefer は優先する声、taken は使用中の声と話す量。空きが無ければ、最も話さない人の声を使い回す
+    """
     out: dict[str, str] = {}
     used = dict.fromkeys(presets, 0.0) | (taken or {})
     for spk in sorted(pitches, key=lambda s: -weight.get(s, 0)):
@@ -55,8 +56,8 @@ def assign_presets(
     return out
 
 
-# 設定の声の指定を、話者の記号ごとにまとめる
 def given_voices(tts: TtsModel, speakers: list[str], names: dict[str, str]) -> dict[str, dict]:
+    """設定の声の指定を、話者の記号ごとにまとめる"""
     out, used = {}, set()
     for spk in speakers:
         for k in (spk, names.get(spk, "")):
@@ -79,8 +80,8 @@ def given_voices(tts: TtsModel, speakers: list[str], names: dict[str, str]) -> d
     return out
 
 
-# 指定された声の手本を番組のフォルダに置く
 def voice_ref(tts: TtsModel, spk: str, v: dict) -> Ref:
+    """指定された声の手本を番組のフォルダに置く"""
     if v.get("preset"):
         src = VOICES_DIR / f"{v['preset']}.flac"
         return Ref(
@@ -111,10 +112,10 @@ def voice_ref(tts: TtsModel, spk: str, v: dict) -> Ref:
     return Ref(speaker=spk, path=str(dst), text=text, duration=sf.info(dst).duration)
 
 
-# 声の指定がない話者に、同梱の声を割り当てる。名前の分かる話者の声は覚えておく
 def fill_presets(
     tts: TtsModel, voices: dict, refs: dict[str, Ref], names: dict, weight: dict
 ) -> None:
+    """声の指定がない話者に、同梱の声を割り当てる。名前の分かる話者の声は覚えておく"""
     bundled = load_presets()[1]
     presets = {k: v["pitch"] for k, v in bundled.items()}
     prefer = frozenset(k for k, v in bundled.items() if v.get("prefer"))
@@ -151,18 +152,18 @@ def fill_presets(
             tts.ctx.log(f"{names.get(spk) or spk} の声: {v}")
 
 
-# 手本の声の高さ
 def ref_pitch(ctx: StageContext, ref: Ref) -> float | None:
+    """手本の声の高さ"""
     if not ref.path:
         return None
     x, sr = sf.read(ctx.path(ref.path), dtype="float32", always_2d=True)
     return median_pitch(x.mean(1), sr)
 
 
-# 手本がまったく無いときに使う、高さの近い同梱の声
 def standard_refs(
     tts: TtsModel, refs: dict[str, Ref], voices: dict, weight: dict
 ) -> dict[str, Ref]:
+    """手本がまったく無いときに使う、高さの近い同梱の声"""
     clones = {
         k: r
         for k, r in refs.items()

@@ -10,8 +10,8 @@ from dub_core.stage_api import Adapter, StageContext
 MAX_LOGGED = 2000  # 使えなかった答えをログに残す字数
 
 
-# 台本の行を、およそ limit 字までの、同じくらいの長さに分ける(行の番号の範囲)
 def split_script(lines: list[str], limit: int) -> list[range]:
+    """台本の行を、およそ limit 字までの、同じくらいの長さに分ける(行の番号の範囲)"""
     total = sum(len(x) + 1 for x in lines)
     each = total / max(1, math.ceil(total / limit))
     out, start, size = [], 0, 0
@@ -23,26 +23,24 @@ def split_script(lines: list[str], limit: int) -> list[range]:
     return [*out, range(start, len(lines))] if lines else []
 
 
-# 聞き直しても、LLM が使える形で答えなかった
 class BadAnswerError(RuntimeError):
-    pass
+    """聞き直しても、LLM が使える形で答えなかった"""
 
 
-# LLM への問い合わせ。問い合わせ方(start と ask)は、各 adapter が実装する
 class LlmAdapter(Adapter):
+    """LLM への問い合わせ。問い合わせ方(start と ask)は、各 adapter が実装する"""
+
     workers = 1  # 同時に問い合わせる数
     repairs = 0  # 聞き直した回数
     unpolished = 0  # 下訳のまま使った発話の数
 
-    # 準備をして、モデル名を返す
     @abstractmethod
     def start(self, ctx: StageContext) -> str:
-        pass
+        """準備をして、モデル名を返す"""
 
     def stop(self) -> None:
-        pass
+        """後始末"""
 
-    # schema に沿った JSON の文字列を返す。steady なら、乱数を使わない
     @abstractmethod
     def ask(
         self,
@@ -52,10 +50,10 @@ class LlmAdapter(Adapter):
         seed: int,
         steady: bool = False,
     ) -> str:
-        pass
+        """schema に沿った JSON の文字列を返す。steady なら、乱数を使わない"""
 
-    # 問い合わせを並列に流す。結果は items の順。step を渡せば、進み具合をログに出す
     def map(self, fn, items: list, step: str = "") -> list:
+        """問い合わせを並列に流す。結果は items の順。step を渡せば、進み具合をログに出す"""
         out: list = []
         if step and items:
             self.ctx.log(f"{step} 0/{len(items)} 件")
@@ -66,10 +64,10 @@ class LlmAdapter(Adapter):
                     self.ctx.log(f"{step} {len(out)}/{len(items)} 件")
         return out
 
-    # 形と内容を確かめ、だめなら指摘を添えて聞き直す。steady なら、最初の1回は乱数を使わない
     def ask_json(
         self, system: str, user: str, schema: dict, check, seed: int = 0, steady: bool = False
     ) -> dict:
+        """形と内容を確かめ、だめなら指摘を添えて聞き直す。steady なら、最初の1回は乱数を使わない"""
         note, last, before = "", None, None
         answers: list[str] = []
         for n in range(self.p["retries"] + 1):
@@ -97,6 +95,7 @@ class LlmAdapter(Adapter):
         raise BadAnswerError(f"翻訳 LLM の出力を直せませんでした: {problem}")
 
     def info(self, notes: bool = True) -> str:
+        """番組と回の情報を、質問に添える形にする"""
         m = self.ctx.meta
         rows = (("番組", m.show), ("回", m.title), ("紹介文", m.show_notes if notes else ""))
         return "\n".join(f"{k}: {v}" for k, v in rows if v) or "(番組情報なし)"

@@ -13,12 +13,14 @@ _WORD = re.compile(r"[A-Za-z]{2}")
 _URL = re.compile(r"(https?://|www\.)\S+|\S+@\S+")
 
 
-# URL や記号だけの行は訳さない
 def needs_translation(line: str) -> bool:
+    """URL や記号だけの行は訳さない"""
     return bool(_WORD.search(_URL.sub("", line)))
 
 
 class AdapterImpl(Plamo):
+    """番組名や紹介文などの短い文章を PLaMo で訳す"""
+
     def fetch(self, log) -> None:
         install(log)
         hf_hub_download(self.p["plamo_repo"], self.p["plamo_file"])

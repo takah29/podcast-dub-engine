@@ -26,7 +26,6 @@ PROMPT = """英語ポッドキャストを日本語音声に吹き替えるた�
 JSON だけを出力してください。形式: {{"A": {{"completeness": 5, "accuracy": 5, "spoken": 5, "names": 5}}, ...}}"""
 
 
-# outputs は {候補名: 訳文}。候補名は伏せ、並べる順は乱数で決める
 def judge_item(
     source: str,
     context: str,
@@ -34,6 +33,7 @@ def judge_item(
     ask: Callable[[str], str],
     rng: random.Random,
 ) -> dict[str, dict[str, int]]:
+    """outputs は {候補名: 訳文}。候補名は伏せ、並べる順は乱数で決める"""
     names = list(outputs)
     rng.shuffle(names)
     labels = {chr(ord("A") + i): n for i, n in enumerate(names)}
@@ -52,6 +52,7 @@ def judge_item(
 
 
 def summarize(items: list[dict[str, dict[str, int]]]) -> dict[str, dict[str, float]]:
+    """候補ごとの平均点"""
     names = {n for it in items for n in it}
     out = {}
     for n in sorted(names):

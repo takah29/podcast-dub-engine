@@ -22,11 +22,12 @@ SCENES = 6  # 1話あたりの場面数
 
 
 def upstream(name: str):
+    """翻訳に渡すファイル"""
     return RUNS / "diarize" / DIAR / name / "turns.json"
 
 
-# 発話 ID → 公式文字起こしの対応する部分(相づちは除く)
 def official_turns(ep) -> dict[str, str]:
+    """発話 ID → 公式文字起こしの対応する部分(相づちは除く)"""
     turns = [t for t in Turns.load(upstream(ep_name(ep))).turns if t.kind == "speech"]
     text = " ".join(x.text for x in load_reference(ep))
     return dict(
@@ -35,6 +36,7 @@ def official_turns(ep) -> dict[str, str]:
 
 
 def run(args: list[str]) -> None:
+    """候補ごとに翻訳する"""
     only = [a for a in args if not a.startswith("@")]
     wanted = [a[1:] for a in args if a.startswith("@")] or EPISODES
     for name, conf in candidates("translate").items():
@@ -57,8 +59,8 @@ def run(args: list[str]) -> None:
             print(name, ep_name(ep), rec and (rec["seconds"], rec["peak_vram_mb"], rec["metrics"]))
 
 
-# 回 → {"turns": 発話, "official": 公式の英文, "ja": {候補: {発話 ID: 訳}}}
 def load_items() -> dict[str, dict]:
+    """回 → {"turns": 発話, "official": 公式の英文, "ja": {候補: {発話 ID: 訳}}}"""
     out = {}
     for ep in (e for e in episodes() if ep_name(e) in EPISODES):
         ja = {}
@@ -73,6 +75,7 @@ def load_items() -> dict[str, dict]:
 
 
 def judge(only: list[str]) -> None:
+    """候補の訳を比べて採点する"""
     data, rng = load_items(), random.Random(0)
     names = sorted({n for d in data.values() for n in d["ja"] if not only or n in only})
     scenes, scored, qe = [], [], {n: [] for n in names}

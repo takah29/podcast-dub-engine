@@ -30,8 +30,8 @@ GAP = 0.3  # 文と文の間(秒)
 PITCH_LIMIT = 0.3  # 元の声との高さの隔たり(オクターブ)の上限
 
 
-# 手本としての悪さと、その理由
 def fault(text: str, x: np.ndarray, sr: int, pitch: float | None) -> tuple[float, str]:
+    """手本としての悪さと、その理由"""
     drift = octaves(median_pitch(x, sr), pitch)
     score, why = 0.0, []
     if too_long(text, len(x) / sr):
@@ -42,8 +42,8 @@ def fault(text: str, x: np.ndarray, sr: int, pitch: float | None) -> tuple[float
     return score, "、".join(why)
 
 
-# 話者ごとの日本語の手本
 def japanese_refs(ctx: StageContext, refs: dict[str, Ref]) -> dict[str, Ref]:
+    """話者ごとの日本語の手本"""
     own = Path(__file__).read_bytes()
     dst = {
         k: f"refs_ja/{k}_{hashlib.sha256(own + ctx.path(r.path).read_bytes()).hexdigest()[:12]}.wav"
@@ -60,8 +60,9 @@ def japanese_refs(ctx: StageContext, refs: dict[str, Ref]) -> dict[str, Ref]:
     }
 
 
-# VoxCPM2 の環境で動き、手本を作る
 class AdapterImpl(Adapter):
+    """VoxCPM2 の環境で動き、手本を作る"""
+
     DEFAULTS = {"jobs": []}
 
     def run(self, ctx: StageContext) -> None:
@@ -81,8 +82,8 @@ class AdapterImpl(Adapter):
             ctx.path(j["dst"]).parent.mkdir(exist_ok=True)
             write_atomic(ctx.path(j["dst"]), buf.getvalue())
 
-    # 1文を読む。声が崩れていれば読み直し、一番良いものを使う
     def _read(self, job: Job, pitch: float | None) -> tuple[np.ndarray, int]:
+        """1文を読む。声が崩れていれば読み直し、一番良いものを使う"""
         tts, best = self.tts, None
         for n in range(tts.p["max_retries"] + 1):
             x, sr = with_memory(tts.synthesize, job, tts.ctx.path(job.ref.path), tts.p["seed"] + n)

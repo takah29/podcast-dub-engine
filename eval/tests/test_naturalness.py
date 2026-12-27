@@ -3,8 +3,8 @@ import json
 from dub_eval.naturalness import compare, script, tournament
 
 
-# 台本に good を含む方を選ぶ
 def prefer(good):
+    """台本に good を含む方を選ぶ"""
 
     def ask(prompt):
         one, two = prompt.split("台本1:")[1].split("台本2:")
@@ -21,8 +21,8 @@ def test_consistent_winner_and_tie():
     assert compare("s", "である", "である", prefer("だよね"))[0] == 0.5
 
 
-# いつも先に出た方を選ぶ判定者
 def test_position_biased_judge_yields_ties():
+    """いつも先に出た方を選ぶ判定者"""
     r = tournament(
         [{"source": "s", "outputs": {"x": "1", "y": "2", "z": "3"}}] * 3,
         lambda _: '{"winner": 1}',

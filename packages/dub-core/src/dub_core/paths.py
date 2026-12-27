@@ -8,8 +8,8 @@ from . import __version__
 _PKG = Path(__file__).resolve().parent
 
 
-# `stages/` と `configs/` を含むディレクトリ
 def bundle_root() -> Path:
+    """`stages/` と `configs/` を含むディレクトリ"""
     bundled = _PKG / "_bundle"
     if (bundled / "stages").is_dir():
         return bundled

@@ -22,17 +22,17 @@ from dub_core.stagelib.subtitles import bilingual_text, sentence_cues, to_srt
 from dub_core.stagelib.timeline import Clip, Gaps, Placed, layout, natural_pauses, utterance_spans
 
 
-# 無音を除いた部分の RMS
 def speech_level(x: np.ndarray, sr: int) -> float:
+    """無音を除いた部分の RMS"""
     n = int(sr * 0.02)
     e = (x[: len(x) // n * n].reshape(-1, n) ** 2).mean(1)
     return float(np.sqrt(e[e > e.max() * 1e-3].mean())) if len(e) and e.max() > 0 else 0.0
 
 
-# 両端のプチッという音を防ぐ
 def smooth_edges(
     x: np.ndarray, sr: int, fade_in: float = 0.008, fade_out: float = 0.03
 ) -> np.ndarray:
+    """両端のプチッという音を防ぐ"""
     x = np.array(x, dtype=np.float32)
     a, b = min(int(fade_in * sr), len(x) // 2), min(int(fade_out * sr), len(x) // 2)
     if a and b:
@@ -41,10 +41,10 @@ def smooth_edges(
     return x
 
 
-# 発話ごとの対訳。spans: 発話 → 日本語音声の(始まり, 終わり)
 def transcript_items(
     turns: list[Turn], tr: Translation, spans: dict[str, tuple[float, float]]
 ) -> list[TranscriptItem]:
+    """発話ごとの対訳。spans: 発話 → 日本語音声の(始まり, 終わり)"""
     items = {i.id: i for i in tr.items}
     names = {s.speaker: s.name for s in tr.speakers}
     out = []
@@ -73,6 +73,8 @@ def transcript_items(
 
 
 class AdapterImpl(Adapter):
+    """読み上げた文を並べて、1本の音声と対訳にする"""
+
     DEFAULTS = {
         "gap_speaker_change": 0.30,
         "gap_same_speaker": 0.35,
@@ -105,10 +107,11 @@ class AdapterImpl(Adapter):
     def sr(self) -> int:
         return self.p["sample_rate"]
 
-    # 文ごとの音声。話者ごとの音量差をなくす
     def _load(
         self, ctx: StageContext, segs: list[TtsSegment], speaker: dict[str, str]
     ) -> dict[str, np.ndarray]:
+        """文ごとの音声。話者ごとの音量差をなくす"""
+
         def load(s: TtsSegment) -> np.ndarray:
             return smooth_edges(self._read(ctx.path(s.path)), self.sr)
 
@@ -121,7 +124,6 @@ class AdapterImpl(Adapter):
                 audio[p] = audio[p] * (0.08 / max(level, 1e-4))
         return audio
 
-    # 文を並べる時刻を決める
     def _place(
         self,
         turns: list[Turn],
@@ -130,6 +132,7 @@ class AdapterImpl(Adapter):
         audio: dict[str, np.ndarray],
         offset: float,
     ) -> list[Placed]:
+        """文を並べる時刻を決める"""
         clips = [
             Clip(s.utt_id, speaker[s.utt_id], s.path, len(audio[s.path]) / self.sr) for s in segs
         ]
@@ -143,7 +146,6 @@ class AdapterImpl(Adapter):
             pauses = natural_pauses(spans, {s.utt_id for s in segs}, *self.p["pause_range"])
         return layout(clips, gaps, offset=offset, pauses=pauses)
 
-    # 1本につないで書き出す。長さ(秒)を返す
     def _write_audio(
         self,
         ctx: StageContext,
@@ -152,6 +154,7 @@ class AdapterImpl(Adapter):
         head: np.ndarray,
         tail: np.ndarray,
     ) -> float:
+        """1本につないで書き出す。長さ(秒)を返す"""
         end = int(placed[-1].end * self.sr)
         mix = np.zeros(end + len(tail) + self.sr // 2, dtype=np.float32)
         mix[: len(head)] += head
@@ -165,7 +168,6 @@ class AdapterImpl(Adapter):
         tmp.unlink()
         return len(mix) / self.sr
 
-    # 対訳と字幕を書き出す
     def _write_text(
         self,
         ctx: StageContext,
@@ -175,6 +177,7 @@ class AdapterImpl(Adapter):
         placed: list[Placed],
         seconds: float,
     ) -> None:
+        """対訳と字幕を書き出す"""
         names = {s.speaker: s.name for s in tr.speakers}
         transcript = Transcript(
             engine_version=ctx.req.engine_version,
@@ -202,6 +205,7 @@ class AdapterImpl(Adapter):
         ctx.path("bilingual.txt").write_text(bilingual_text(transcript), encoding="utf-8")
 
     def _read(self, path: Path) -> np.ndarray:
+        """音声をモノラルで読み、サンプルレートと速さをそろえる"""
         sr, speed = self.sr, self.p["speed"]
         if abs(speed - 1) < 0.01:
             x, r = sf.read(path, dtype="float32", always_2d=True)
@@ -211,8 +215,8 @@ class AdapterImpl(Adapter):
         raw = subprocess.run(cmd, capture_output=True, check=True).stdout
         return np.frombuffer(raw, dtype=np.float32)
 
-    # 冒頭と末尾の元の音声
     def _jingles(self, ctx: StageContext, turns: list[Turn]) -> tuple[np.ndarray, np.ndarray]:
+        """冒頭と末尾の元の音声"""
         empty = np.zeros(0, dtype=np.float32)
         if not self.p["keep_jingles"]:
             return empty, empty
@@ -222,8 +226,8 @@ class AdapterImpl(Adapter):
         tail = x[int(max(t.end for t in turns) * r) :]
         return soxr.resample(head, r, self.sr), soxr.resample(tail, r, self.sr)
 
-    # loudnorm を2回かける(測定と適用)
     def _encode(self, src: Path, dst: Path) -> None:
+        """loudnorm を2回かける(測定と適用)"""
         base = f"loudnorm=I={self.p['lufs']}:TP=-1.5:LRA=11"
         cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-y", "-i", str(src), "-af"]
         r = subprocess.run(

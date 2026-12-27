@@ -30,6 +30,8 @@ COMMON_DEFAULTS = {
 
 
 class TranslateAdapter(LlmAdapter):
+    """広告を省いて訳し、要点と目次を付ける"""
+
     def run(self, ctx: StageContext) -> None:
         self.ctx = ctx
         turns = Turns.load(ctx.path("turns.json")).turns
@@ -80,4 +82,5 @@ class TranslateAdapter(LlmAdapter):
         return started
 
     def translate_all(self, turns: list[Turn], brief: Brief) -> Done:
+        """全発話を訳す"""
         return translate_turns(self, turns, brief)

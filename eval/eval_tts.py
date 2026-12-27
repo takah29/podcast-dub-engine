@@ -22,6 +22,7 @@ SPEAKERS, UTTERANCES = 2, 5
 
 
 def upstream(ep) -> dict[str, object]:
+    """TTS に渡すファイル。手本の切り出しは全候補で共有する"""
     name = ep_name(ep)
     work = RUNS / "refs" / name
     diar = RUNS / "diarize" / DIAR / name
@@ -37,6 +38,7 @@ def upstream(ep) -> dict[str, object]:
 
 
 def run(args: list[str]) -> None:
+    """候補ごとに読み上げる"""
     only = [a for a in args if not a.startswith("@")]
     wanted = [a[1:] for a in args if a.startswith("@")] or EPISODES
     for ep in (e for e in episodes() if ep_name(e) in wanted):
@@ -52,6 +54,7 @@ def run(args: list[str]) -> None:
 
 
 def score() -> None:
+    """読み上げの結果を採点する"""
     rows: dict[str, list[dict]] = {}
     for name in candidates("tts"):
         for ep in EPISODES:
@@ -94,6 +97,7 @@ def score() -> None:
 
 
 def preview(name: str, ep: str = LISTEN_EPISODE) -> None:
+    """候補の声を聞くための音声を作る"""
     work, dst = RUNS / "tts" / name / ep, ROOT / "preview"
     order = {t.id: i for i, t in enumerate(Turns.load(work / "turns.json").turns)}
     segs = sorted(Qc.load(work / "qc.json").segments, key=lambda s: (order[s.utt_id], s.index))
@@ -103,6 +107,7 @@ def preview(name: str, ep: str = LISTEN_EPISODE) -> None:
 
 
 def listen() -> None:
+    """聞き比べのページを作る"""
     dst, rng = ROOT / "listen", random.Random()
     names = [
         n for n in candidates("tts") if (RUNS / "tts" / n / LISTEN_EPISODE / "qc.json").exists()
@@ -139,8 +144,8 @@ def listen() -> None:
     print(f"{dst} に {len(lines)} 発話 × {len(names)} 候補を作りました。対応表は mapping.json")
 
 
-# つないで、音量をそろえる
 def _encode(files: list, dst) -> None:
+    """つないで、音量をそろえる"""
     cmd = ["ffmpeg", "-v", "error", "-y"]
     for f in files:
         cmd += ["-i", str(f)]

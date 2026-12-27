@@ -30,6 +30,8 @@ COMMON_DEFAULTS = {
 
 @dataclass
 class Job:
+    """読み上げる1文"""
+
     utt_id: str
     index: int
     text: str
@@ -38,8 +40,9 @@ class Job:
     prev: int | None = None  # 続きとして読ませる、同じ発話の前の文の番号
 
 
-# 読み上げのモデル。各 adapter が実装する
 class TtsModel(Adapter):
+    """読み上げのモデル。各 adapter が実装する"""
+
     STYLE = False  # 話し方の指示を文で受け取れるか
     name = ""  # モデル名
 
@@ -48,26 +51,25 @@ class TtsModel(Adapter):
 
         snapshot_download(self.p["judge"])
 
-    # モデルを読み込み、モデル名を返す
     @abstractmethod
     def load(self, ctx: StageContext) -> str:
-        pass
+        """モデルを読み込み、モデル名を返す"""
 
-    # 1文を読み上げる。prev は続きとして読ませる前の文(音声, 文)。(モノラル波形, サンプルレート)
     @abstractmethod
     def synthesize(
         self, job: Job, ref_wav: Path, seed: int, prev: tuple[str, str] | None = None
     ) -> tuple[np.ndarray, int]:
-        pass
+        """1文を読み上げる。prev は続きとして読ませる前の文(音声, 文)。(モノラル波形, サンプルレート)"""
 
-    # 声の説明から手本の音声を作る
     def design(self, description: str) -> tuple[np.ndarray, int]:
+        """声の説明から手本の音声を作る"""
         raise ValueError(f"{type(self).__module__} は、声の説明 (design) に対応していません")
 
-    # 声を複製する話者の手本を、モデルに合うものに替える。モデルを読み込む前に呼ばれる
     def clone_refs(self, refs: dict[str, Ref]) -> dict[str, Ref]:
+        """声を複製する話者の手本を、モデルに合うものに替える。モデルを読み込む前に呼ばれる"""
         return refs
 
     def unload(self) -> None:
+        """モデルを降ろして GPU を空ける"""
         self.model = None
         free_gpu_memory()

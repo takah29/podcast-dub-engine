@@ -2,16 +2,16 @@ import gc
 import time
 
 
-# PyTorch が確保したままの、使っていない GPU メモリを返させる
 def free_gpu_memory() -> None:
+    """PyTorch が確保したままの、使っていない GPU メモリを返させる"""
     import torch
 
     gc.collect()
     torch.cuda.empty_cache()
 
 
-# GPU のメモリが足りなければ、空けてやり直す
 def with_memory(fn, *args):
+    """GPU のメモリが足りなければ、空けてやり直す"""
     for wait in (0, 20, None):
         try:
             return fn(*args)

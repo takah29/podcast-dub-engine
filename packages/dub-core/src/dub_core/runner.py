@@ -23,20 +23,21 @@ from .schemas import Manifest, Meta, StageRecord, StageRequest, StageResult
 
 
 class StageError(RuntimeError):
-    pass
+    """ステージが失敗した"""
 
 
 class StageCrashError(StageError):
-    pass
+    """ステージのプロセスが、途中で落ちた"""
 
 
 class BusyError(RuntimeError):
-    pass
+    """別の dub が実行中"""
 
 
-# 入出力は作業ディレクトリからの相対パス。末尾が `/` のものはディレクトリ全体
 @dataclass(frozen=True)
 class StageDef:
+    """入出力は作業ディレクトリからの相対パス。末尾が `/` のものはディレクトリ全体"""
+
     name: str
     inputs: tuple[str, ...]
     outputs: tuple[str, ...]
@@ -77,9 +78,9 @@ def file_sha256(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-# GPU を使うジョブを1本に限る、ユーザー単位のロック
 @contextlib.contextmanager
 def run_lock(wait: bool = False):
+    """GPU を使うジョブを1本に限る、ユーザー単位のロック"""
     path = lock_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+") as f:
@@ -103,6 +104,8 @@ def run_lock(wait: bool = False):
 
 
 class Runner:
+    """1話のステージを順に動かし、結果を manifest に記録する"""
+
     def __init__(
         self,
         config: Config,
@@ -123,6 +126,7 @@ class Runner:
         self.source, self.manifest = self._open_manifest(source)
 
     def _open_manifest(self, source: Path | None) -> tuple[Path, Manifest]:
+        """前回の manifest を引き継ぐ。無ければ新しく作る"""
         chash = digest(self.config.model_dump())
         old = Manifest.load(self.manifest_path) if self.manifest_path.exists() else None
         if source is None:
@@ -142,8 +146,8 @@ class Runner:
         )
         return source, m
 
-    # ステージの実装のハッシュ
     def _code_digest(self, stage: str, adapter: str) -> str:
+        """ステージの実装のハッシュ"""
         h = hashlib.sha256()
         root = stage_dir(stage)
         # 対象は、使う adapter と、`_` で始まる共有部品
@@ -167,6 +171,7 @@ class Runner:
         return [p]
 
     def _hashes(self, sd: StageDef, sc: StageConfig) -> tuple[str, str]:
+        """ステージの入力とコードのハッシュ。変わったら作り直す"""
         config_hash = digest(
             {
                 "adapter": sc.adapter,
@@ -198,8 +203,8 @@ class Runner:
     def _outputs_exist(self, sd: StageDef) -> bool:
         return all((self.workdir / o).exists() for o in sd.outputs)
 
-    # スキップしたら False
     def run_stage(self, name: str, force: bool = False) -> bool:
+        """スキップしたら False"""
         sd = next(s for s in STAGES if s.name == name)
         sc = self.config.stages[name]
         config_hash, input_hash = self._hashes(sd, sc)
@@ -242,11 +247,12 @@ class Runner:
         return True
 
     def _record(self, name: str, rec: StageRecord) -> None:
+        """ステージの結果を manifest に書く"""
         self.manifest.stages[name] = rec
         self.manifest.save(self.manifest_path)
 
-    # 途中から続けられるステージが GPU のエラーで止まったら、1回だけ続ける
     def _spawn_resuming(self, sd: StageDef, sc: StageConfig) -> tuple[StageResult, int | None]:
+        """途中から続けられるステージが GPU のエラーで止まったら、1回だけ続ける"""
         try:
             return self._spawn(sd, sc)
         except StageCrashError:
@@ -260,6 +266,7 @@ class Runner:
         return result, peak
 
     def _spawn(self, sd: StageDef, sc: StageConfig) -> tuple[StageResult, int | None]:
+        """ステージを、別の環境のプロセスで動かす"""
         env = resolve_env(sd.name, sc.adapter)
         for e in (resolve_env(sd.name, a) for a in needed_adapters(sd.name, sc.adapter)):
             if not e.ready():
@@ -318,8 +325,8 @@ class Runner:
                 raise StageCrashError(f"{sd.name} が失敗しました (exit {code})。ログ: {log_path}")
             return StageResult.load(result_path), peak
 
-    # Texts の JSON を訳し、結果のファイルを返す
     def translate_text(self) -> Path:
+        """Texts の JSON を訳し、結果のファイルを返す"""
         sc = self.config.stages["translate"]
         params = sc.params if sc.adapter == "plamo" else {}
         self._spawn(TEXT, StageConfig(adapter="text", params=params))
@@ -327,8 +334,8 @@ class Runner:
             raise StageError("訳した文章がありません")
         return self.workdir / TEXT.outputs[0]
 
-    # 標準音声での代替があれば True
     def run_all(self, force: set[str] = frozenset()) -> bool:
+        """標準音声での代替があれば True"""
         self.manifest.status = "running"
         for s in STAGES:
             self.run_stage(s.name, force=s.name in force)

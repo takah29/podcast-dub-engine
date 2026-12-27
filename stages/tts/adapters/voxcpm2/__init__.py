@@ -13,6 +13,8 @@ from .._voices import DESIGN_TEXT
 
 
 class AdapterImpl(TtsAdapter):
+    """VoxCPM2 で読み上げる"""
+
     STYLE = True
     DEFAULTS = {
         **COMMON_DEFAULTS,

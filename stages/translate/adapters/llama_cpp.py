@@ -22,8 +22,8 @@ ASSETS = {
 }
 
 
-# llama-server の場所を返す。無ければ取得して展開する
 def install(log) -> Path:
+    """llama-server の場所を返す。無ければ取得して展開する"""
     root = data_home() / "llama.cpp" / BUILD
     if not (root / ".ready").exists():
         root.mkdir(parents=True, exist_ok=True)
@@ -44,6 +44,8 @@ def install(log) -> Path:
 
 
 class LlamaServer:
+    """llama-server を1つ起動して、使い終わったら止める"""
+
     def __init__(
         self, ctx: StageContext, repo: str, file: str, ctx_size: int, extra=(), parallel: int = 1
     ) -> None:
@@ -69,6 +71,7 @@ class LlamaServer:
             raise
 
     def _wait(self) -> None:
+        """サーバーが応答するまで待つ"""
         for _ in range(600):
             if self.proc.poll() is not None:
                 raise RuntimeError("llama-server が起動しません(logs/llama-server.log を参照)")
@@ -88,6 +91,8 @@ class LlamaServer:
 
 
 class AdapterImpl(OpenAICompat):
+    """llama-server で動かす LLM で訳す"""
+
     DEFAULTS = {
         **{k: v for k, v in OpenAICompat.DEFAULTS.items() if k not in ("base_url", "model")},
         "repo": "",

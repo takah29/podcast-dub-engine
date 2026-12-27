@@ -37,8 +37,8 @@ def answer(*pairs):
     return json.dumps({"items": items}, ensure_ascii=False)
 
 
-# reply(渡された発話の id) が答えを決める。(訳, adapter, 渡した id の履歴)
 def run(tr, reply, drafts, n=3):
+    """reply(渡された発話の id) が答えを決める。(訳, adapter, 渡した id の履歴)"""
     asked = []
 
     class Fake(tr.common.TranslateAdapter):
@@ -105,8 +105,8 @@ def test_logged_answers_are_capped(tr):
     assert max(map(len, a.ctx.lines)) < tr.llm.MAX_LOGGED + 100
 
 
-# replies は、LLM の答えの順。(要点, 目次, adapter, 渡した文章)
 def outline(tr, replies, texts, **params):
+    """replies は、LLM の答えの順。(要点, 目次, adapter, 渡した文章)"""
     asked = []
 
     class Fake(tr.common.TranslateAdapter):
@@ -250,8 +250,8 @@ def test_a_role_is_not_a_name(tr, tmp_path):
     assert brief.english == {"S2": "Sarah Vuo"} and brief.persons == ["Sarah Vuo"]
 
 
-# passes: 見直しの回ごとの案(発話の id → 訳)。wins に入れた案だけが、審査で選ばれる
 def reviewed(tr, texts, passes, wins):
+    """passes: 見直しの回ごとの案(発話の id → 訳)。wins に入れた案だけが、審査で選ばれる"""
     judged = []
 
     class Fake(tr.common.TranslateAdapter):

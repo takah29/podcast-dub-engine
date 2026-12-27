@@ -15,6 +15,7 @@ ASR = "cohere-transcribe-2"
 
 
 def run(only: list[str]) -> None:
+    """候補ごとに話者を分ける"""
     for name, conf in candidates("diarize").items():
         if only and name not in only:
             continue
@@ -27,6 +28,7 @@ def run(only: list[str]) -> None:
 
 
 def score() -> None:
+    """話者分離の結果を採点する"""
     rows = []
     for name in candidates("diarize"):
         for ep in episodes():

@@ -18,6 +18,8 @@ EXIT_OK, EXIT_FAILED, EXIT_FALLBACK, EXIT_BUSY, EXIT_USAGE = 0, 1, 2, 3, 64
 
 
 class Parser(argparse.ArgumentParser):
+    """引数の誤りを、独自の終了コードで知らせる"""
+
     def error(self, message):
         # 終了コード 2 は「標準音声で代替」に使う
         self.print_usage(sys.stderr)
@@ -25,6 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """コマンドと引数の定義"""
     ap = Parser(
         prog="dub",
         description="英語ポッドキャストの音声を、話者の声質を保った日本語音声に変換する",
@@ -45,6 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--config", type=Path, help="使う adapter を変える設定 (YAML)")
 
     def common(p):
+        """run と stage に共通の引数"""
         p.add_argument("--workdir", type=Path, required=True, help="この回の作業ディレクトリ")
         p.add_argument("--show-dir", type=Path, help="番組ごとの蓄積データ(既定: <workdir>/show)")
         p.add_argument("--meta", type=Path, help="show notes・公式文字起こしのパスなどの JSON")
@@ -76,6 +80,7 @@ def main(argv: list[str] | None = None) -> None:
 
 
 def run(argv: list[str] | None = None) -> int:
+    """コマンドを実行し、終了コードを返す"""
     ap = build_parser()
     a = ap.parse_args(argv)
     # --help / --version を軽くするため、使うものは関数の中で import する
@@ -99,12 +104,13 @@ def run(argv: list[str] | None = None) -> int:
         return EXIT_FAILED
 
 
-# ステージのプロセスを止めてから終わるため
 def _on_term(*_) -> None:
+    """ステージのプロセスを止めてから終わるため"""
     raise KeyboardInterrupt
 
 
 def _setup(ap: Parser, a: argparse.Namespace) -> int:
+    """環境とモデルを揃え、使う adapter の選択を保存する"""
     from .config import load_config, load_selected, save_selected
     from .envs import adapter_stages, setup_all
     from .runner import run_lock
@@ -124,6 +130,7 @@ def _setup(ap: Parser, a: argparse.Namespace) -> int:
 
 
 def _translate_text(ap: Parser, a: argparse.Namespace) -> int:
+    """短い文章を訳す。訳し終えた分から出力に書く"""
     from .config import load_config
     from .fsutil import write_atomic
     from .runner import TEXT, Runner, run_lock
@@ -146,6 +153,7 @@ def _translate_text(ap: Parser, a: argparse.Namespace) -> int:
 
 
 def _convert(ap: Parser, a: argparse.Namespace) -> int:
+    """1話を変換する"""
     from .runner import run_lock
 
     config, meta = _inputs(ap, a, a.force)
@@ -157,6 +165,7 @@ def _convert(ap: Parser, a: argparse.Namespace) -> int:
 
 
 def _run_stage(ap: Parser, a: argparse.Namespace) -> int:
+    """1ステージだけを実行する"""
     from .runner import run_lock
 
     config, meta = _inputs(ap, a, [a.name])
@@ -165,8 +174,8 @@ def _run_stage(ap: Parser, a: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-# 設定と、番組の情報。stages は引数で指定されたステージ
 def _inputs(ap: Parser, a: argparse.Namespace, stages: list[str]) -> tuple[Config, Meta]:
+    """設定と、番組の情報。stages は引数で指定されたステージ"""
     from .config import load_config, load_selected
     from .runner import STAGE_NAMES
     from .schemas import Meta
@@ -187,8 +196,8 @@ def _inputs(ap: Parser, a: argparse.Namespace, stages: list[str]) -> tuple[Confi
     return config, meta
 
 
-# 作業ディレクトリに書くので、ロックを取ってから作る
 def _runner(a: argparse.Namespace, config: Config, meta: Meta) -> Runner:
+    """作業ディレクトリに書くので、ロックを取ってから作る"""
     from .runner import Runner
 
     return Runner(

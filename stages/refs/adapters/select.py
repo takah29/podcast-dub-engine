@@ -8,8 +8,8 @@ from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.pitch import pitch_track
 
 
-# 20ms ごとの音量の、上位と下位の差
 def snr_db(x: np.ndarray, sr: int) -> float:
+    """20ms ごとの音量の、上位と下位の差"""
     n = int(sr * 0.02)
     frames = x[: len(x) // n * n].reshape(-1, n)
     if not len(frames):  # 20ms に満たない
@@ -18,8 +18,8 @@ def snr_db(x: np.ndarray, sr: int) -> float:
     return float(np.percentile(db, 85) - np.percentile(db, 5))
 
 
-# 高さの幅(半音)、速さ(語/秒)、高さ(Hz)、音量の揺れ(dB)
 def calmness(x: np.ndarray, sr: int, words: int) -> tuple[float, float, float, float] | None:
+    """高さの幅(半音)、速さ(語/秒)、高さ(Hz)、音量の揺れ(dB)"""
     f0 = pitch_track(x, sr)
     if len(f0) < 20:
         return None
@@ -33,6 +33,8 @@ def calmness(x: np.ndarray, sr: int, words: int) -> tuple[float, float, float, f
 
 
 class AdapterImpl(Adapter):
+    """話者ごとに、声の手本にする区間を選ぶ"""
+
     DEFAULTS = {
         "min_sec": 8.0,
         "max_sec": 15.0,
@@ -78,8 +80,8 @@ class AdapterImpl(Adapter):
             "short_refs": sum(r.duration < self.p["min_sec"] for r in refs),
         }
 
-    # 話者の発話を、長いものから max_sec まで選び、話した順につなぐ。(音声, 書き起こし)
     def _whole(self, turns, others, audio, sr) -> tuple[np.ndarray, str]:
+        """話者の発話を、長いものから max_sec まで選び、話した順につなぐ。(音声, 書き起こし)"""
         hi, m = self.p["max_sec"], self.p["margin"]
         picked, total = [], 0.0
         for t in sorted(turns, key=lambda t: t.start - t.end):
@@ -97,8 +99,8 @@ class AdapterImpl(Adapter):
         text = " ".join(t.text for t in sorted(picked, key=lambda t: t.start))
         return (np.concatenate(clips[:-1]) if clips else gap[:0]), text
 
-    # きれいさが最良から 6dB 以内で、最も落ち着いた区間
     def _calm(self, found: list, audio: np.ndarray, sr: int):
+        """きれいさが最良から 6dB 以内で、最も落ち着いた区間"""
         lo = self.p["min_sec"]
         full = [w for w in found if w[4] and w[2] - w[1] >= lo]
         if len(full) < 2:
@@ -124,8 +126,8 @@ class AdapterImpl(Adapter):
         score = z[:, 0] + z[:, 1] + 0.5 * z[:, 2] + 0.5 * z[:, 3]
         return kept[int(np.argmin(score))][:5]
 
-    # 手本の候補: (点数, 始め, 終わり, 文, 文末で終わるか, 発話と隙間の差)
     def _windows(self, turns, others, audio, sr):
+        """手本の候補: (点数, 始め, 終わり, 文, 文末で終わるか, 発話と隙間の差)"""
         lo, hi, m = self.p["min_sec"], self.p["max_sec"], self.p["margin"]
         for t in turns:
             ws = t.words

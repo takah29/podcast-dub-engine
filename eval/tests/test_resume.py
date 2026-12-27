@@ -44,9 +44,8 @@ ITEMS = [
 ]
 
 
-# except Exception では捕まらない停止
 class Stop(BaseException):
-    pass
+    """except Exception では捕まらない停止"""
 
 
 def tone(sec: float, hz: float = 130.0, gain: float = 0.3) -> np.ndarray:
@@ -65,8 +64,8 @@ class Said:
     stop_at: tuple[str, int] | str | None = None
 
 
-# 読ませた文をそのまま返す。wrong にある (文, 読んだ回) だけは、違う文を返す
 def fake_hear(ctx, model, paths) -> list[str]:
+    """読ませた文をそのまま返す。wrong にある (文, 読んだ回) だけは、違う文を返す"""
     Said.events.append(f"検査 {len(paths)}")
     if Said.stop_at == "検査":
         raise Stop
@@ -160,8 +159,8 @@ def records(wd: Path) -> dict:
     return json.loads((wd / "tts" / "_cache.json").read_text("utf-8"))
 
 
-# 記録のある文は、wav があり、長さが記録と一致する
 def assert_consistent(wd: Path) -> None:
+    """記録のある文は、wav があり、長さが記録と一致する"""
     for rel, hit in records(wd).items():
         if not hit["segment"]:
             assert all((wd / p).exists() for p in _reader.files(rel, hit))
@@ -188,8 +187,8 @@ def baseline(tmp_path_factory):
     return qc, wavs(ctx.workdir)
 
 
-# name で始まるファイルへの書き込みを、途中で失敗させる
 def half_then_fail(monkeypatch, name: str) -> None:
+    """name で始まるファイルへの書き込みを、途中で失敗させる"""
     text, data = Path.write_text, Path.write_bytes
 
     def write_text(self, s, *a, **k):
@@ -243,8 +242,8 @@ def test_voices_yaml_survives_a_failed_write(tmp_path, monkeypatch):
     assert path.read_bytes() == before
 
 
-# tts の `adapters` と名前が重なるので、別名で読み込む
 def load_translate():
+    """tts の `adapters` と名前が重なるので、別名で読み込む"""
     if "tr_adapters" not in sys.modules:
         spec = importlib.machinery.ModuleSpec("tr_adapters", None, is_package=True)
         pkg = importlib.util.module_from_spec(spec)

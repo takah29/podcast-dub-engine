@@ -21,10 +21,11 @@ TURN_DEFAULTS = {
 
 
 class DiarizeAdapter(Adapter):
-    # (モデル名, 区間)。話者ラベルは何でもよい
+    """話者を分け、単語をまとめて発話にする"""
+
     @abstractmethod
     def diarize(self, ctx: StageContext) -> tuple[str, list[DiarSegment]]:
-        pass
+        """(モデル名, 区間)。話者ラベルは何でもよい"""
 
     def run(self, ctx: StageContext) -> None:
         model, segs = self.diarize(ctx)
@@ -56,8 +57,8 @@ class DiarizeAdapter(Adapter):
         ctx.result.models = models
         ctx.result.metrics = {"speakers": len(names), "turns": len(turns), "backchannels": back}
 
-    # 声の特徴から、話者の取り違えを見つける。(開始, 終了, 正しい話者)
     def _recheck(self, ctx: StageContext, turns: list[Turn]) -> list[tuple[float, float, str]]:
+        """声の特徴から、話者の取り違えを見つける。(開始, 終了, 正しい話者)"""
         talk = [t for t in turns if t.kind == "speech"]
         if len({t.speaker for t in talk}) < 2:
             return []
@@ -74,8 +75,8 @@ class DiarizeAdapter(Adapter):
         return moved
 
 
-# 発話ごとの、声の特徴ベクトル(長さ1)。短すぎるものは None
 def voice_vectors(model: str, clips: list[np.ndarray], sr: int) -> list[np.ndarray | None]:
+    """発話ごとの、声の特徴ベクトル(長さ1)。短すぎるものは None"""
     import torch
     from nemo.collections.asr.models import EncDecSpeakerLabelModel
 

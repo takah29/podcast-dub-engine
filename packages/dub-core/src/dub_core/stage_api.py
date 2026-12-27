@@ -12,6 +12,8 @@ from .schemas import Meta, StageRequest, StageResult
 
 
 class StageContext:
+    """ステージに渡す、作業フォルダや番組の情報と、結果の入れ物"""
+
     def __init__(self, req: StageRequest):
         self.req = req
         self.workdir = Path(req.workdir)
@@ -27,8 +29,9 @@ class StageContext:
         print(f"[{self.req.stage}] {msg}", flush=True)
 
 
-# 1つのモデル(または処理方法)。DEFAULTS は設定できるパラメータの一覧
 class Adapter(ABC):
+    """1つのモデル(または処理方法)。DEFAULTS は設定できるパラメータの一覧"""
+
     DEFAULTS: dict[str, Any] = {}
 
     def __init__(self, params: dict[str, Any]):
@@ -37,17 +40,16 @@ class Adapter(ABC):
             raise ValueError(f"{type(self).__name__}: 未知のパラメータ {sorted(unknown)}")
         self.p = {**self.DEFAULTS, **params}
 
-    # 使うモデルをダウンロードする
     def fetch(self, log) -> None:
-        pass
+        """使うモデルをダウンロードする"""
 
-    # 入力ファイルを読み、出力ファイルを書く。記録は ctx.result に入れる
     @abstractmethod
     def run(self, ctx: StageContext) -> None:
-        pass
+        """入力ファイルを読み、出力ファイルを書く。記録は ctx.result に入れる"""
 
 
 def main(argv: list[str]) -> None:
+    """別の環境のプロセスで、adapter を動かす"""
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage-dir", required=True)
     ap.add_argument("--request")

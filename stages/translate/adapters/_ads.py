@@ -16,8 +16,8 @@ AD_BREAK = re.compile(
 )
 
 
-# 広告の文を turns の text から取り除く。(何の広告か, 発話ごとの省いた原文)
 def cut_ads(llm: LlmAdapter, turns: list[Turn]) -> tuple[list[str], dict[str, list[str]]]:
+    """広告の文を turns の text から取り除く。(何の広告か, 発話ごとの省いた原文)"""
     sents: list[tuple[Turn, str]] = []
     for t in turns:
         sents += [(t, s) for s in re.findall(r".+?(?:[.?!](?=\s|$)|$)\s*", t.text)]
@@ -44,8 +44,8 @@ def cut_ads(llm: LlmAdapter, turns: list[Turn]) -> tuple[list[str], dict[str, li
     return what, cuts
 
 
-# 広告らしい範囲(文の番号)と、何の広告か
 def _find_ads(llm: LlmAdapter, sents: list[tuple[Turn, str]]) -> list[dict]:
+    """広告らしい範囲(文の番号)と、何の広告か"""
     n = len(sents)
     script = "\n".join(f"{i} {t.speaker}: {s.strip()}" for i, (t, s) in enumerate(sents))
 
@@ -60,10 +60,10 @@ def _find_ads(llm: LlmAdapter, sents: list[tuple[Turn, str]]) -> list[dict]:
     return llm.ask_json(P.ADS_SYSTEM, user, P.ADS_SCHEMA, check)["ads"]
 
 
-# 範囲ごとに前後の文と合わせて読ませ、本当に広告かを確かめる
 def _check_ads(
     llm: LlmAdapter, sents: list[tuple[Turn, str]], found: list[tuple[int, int, str]]
 ) -> list[bool]:
+    """範囲ごとに前後の文と合わせて読ませ、本当に広告かを確かめる"""
     k, votes = llm.p["ad_context"], llm.p["ad_checks"]
 
     def text(a: int, b: int) -> str:

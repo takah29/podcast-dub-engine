@@ -5,6 +5,7 @@ import unicodedata
 
 
 def edit_distance(a, b) -> int:
+    """編集距離"""
     prev = list(range(len(b) + 1))
     for i, x in enumerate(a, 1):
         cur = [i]
@@ -18,8 +19,8 @@ def to_katakana(text: str) -> str:
     return "".join(chr(ord(c) + 0x60) if "ぁ" <= c <= "ゖ" else c for c in text)
 
 
-# カタカナの読み
 def reading(text: str) -> str:
+    """カタカナの読み"""
     import pyopenjtalk
 
     text = unicodedata.normalize("NFKC", text)
@@ -39,13 +40,13 @@ _LONG = {
 }
 
 
-# 拍の数。「ゃゅょ」などは、前の字と合わせて1拍
 def moras(text: str) -> int:
+    """拍の数。「ゃゅょ」などは、前の字と合わせて1拍"""
     return len(re.sub("[ァィゥェォャュョヮ]", "", reading(text)))
 
 
-# 長音の書き方の違いと、記号・小さな表記ゆれを吸収する
 def normalize_reading(kana: str) -> str:
+    """長音の書き方の違いと、記号・小さな表記ゆれを吸収する"""
     s = to_katakana(unicodedata.normalize("NFKC", kana))
     s = re.sub(r"[^ァ-ヶーa-zA-Z0-9]", "", s).replace("ヂ", "ジ").replace("ヅ", "ズ")
     for was, now in (("ヴァ", "バ"), ("ヴィ", "ビ"), ("ヴェ", "ベ"), ("ヴォ", "ボ"), ("ヴ", "ブ")):
@@ -57,6 +58,7 @@ def normalize_reading(kana: str) -> str:
 
 
 def cer(ref: str, hyp: str) -> float:
+    """文字誤り率"""
     if not ref:
         return 0.0 if not hyp else 1.0
     return edit_distance(ref, hyp) / len(ref)
@@ -65,9 +67,10 @@ def cer(ref: str, hyp: str) -> float:
 _ENGLISH = re.compile(r"[A-Za-z][A-Za-z.'’]*(?:\s+[A-Za-z][A-Za-z.'’]*)*")
 
 
-# parts の間に、英語で書き取られた部分(英字 lengths[i] 字)がある聞き取り結果の CER。
-# 英語の部分は、英字の 0.4〜2 倍の長さの読みと一致したとみなす
 def cer_with_wildcards(ref: str, parts: list[str], lengths: list[int]) -> float:
+    """parts の間に、英語で書き取られた部分(英字 lengths[i] 字)がある聞き取り結果の CER。
+    英語の部分は、英字の 0.4〜2 倍の長さの読みと一致したとみなす
+    """
     n = len(ref)
     row = list(range(n + 1))
     for k, part in enumerate(parts):
@@ -86,8 +89,8 @@ def cer_with_wildcards(ref: str, parts: list[str], lengths: list[int]) -> float:
     return row[-1] / n if n else 0.0
 
 
-# 聞き取り結果の、読みが同じになりうる書き方
 def _spellings(hyp_text: str) -> list[str]:
+    """聞き取り結果の、読みが同じになりうる書き方"""
     from .jatext import spell_letters
 
     hyp = unicodedata.normalize("NFKC", hyp_text).replace("&", "アンド")
@@ -98,8 +101,8 @@ def _spellings(hyp_text: str) -> list[str]:
 _CAPS = re.compile(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])")
 
 
-# 読みで比べた CER。カタカナの名前が英語で書き取られても、誤りにしない
 def reading_cer(ref_text: str, hyp_text: str) -> float:
+    """読みで比べた CER。カタカナの名前が英語で書き取られても、誤りにしない"""
     from .jatext import spell_letters
 
     spellings = _spellings(hyp_text)

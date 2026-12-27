@@ -14,6 +14,8 @@ SCHEMA_VERSION = 1
 
 
 class Doc(BaseModel):
+    """ファイルとして読み書きする文書の基底"""
+
     model_config = ConfigDict(extra="forbid")
 
     @classmethod
@@ -21,18 +23,22 @@ class Doc(BaseModel):
         return cls.model_validate_json(Path(path).read_text(encoding="utf-8"))
 
     def save(self, path: str | Path) -> None:
+        """途中で落ちても壊れたファイルを残さないよう、一時ファイル経由で置き換える"""
         write_atomic(path, self.model_dump_json(indent=2) + "\n")
 
 
 class Part(BaseModel):
+    """文書の一部になるデータの基底"""
+
     model_config = ConfigDict(extra="forbid")
 
 
 # 入力
 
 
-# `--meta` で渡す番組・回の情報
 class Meta(Doc):
+    """`--meta` で渡す番組・回の情報"""
+
     show: str | None = None
     title: str | None = None
     show_notes: str | None = None
@@ -121,8 +127,9 @@ class Refs(Doc):
 # 5 translate
 
 
-# 話者ごとの口調
 class SpeakerStyle(Part):
+    """話者ごとの口調"""
+
     speaker: str
     name: str = ""
     role: str = ""
@@ -144,11 +151,15 @@ class TranslationItem(Part):
 
 
 class Point(Part):
+    """回の要点。LLM が書くので、間違いが混ざる"""
+
     text: str
     ids: list[str] = Field(description="根拠の発話の ID。1つ以上")
 
 
 class Chapter(Part):
+    """目次の項目"""
+
     id: str = Field(description="話題が始まる発話の ID")
     title: str
 
@@ -165,6 +176,8 @@ class Translation(Doc):
 
 
 class TtsTry(Part):
+    """1回の読み上げと、その検査の結果"""
+
     duration: float
     heard: str | None = Field(None, description="書き取り。検査がまだなら null")
     cer: float | None = Field(None, description="読みの違い。長すぎるなどの減点を含む")
@@ -172,8 +185,9 @@ class TtsTry(Part):
     cuts: int = Field(0, description="文末の途切れで捨てた回数")
 
 
-# 読み上げの単位(文)。音声は `tts/<utt_id>_<index>.wav`
 class TtsSegment(Part):
+    """読み上げの単位(文)。音声は `tts/<utt_id>_<index>.wav`"""
+
     utt_id: str
     index: int
     text: str
@@ -187,6 +201,8 @@ class TtsSegment(Part):
 
 
 class Qc(Doc):
+    """読み上げの検査の結果"""
+
     model: str
     judge: str
     threshold: float
@@ -197,6 +213,8 @@ class Qc(Doc):
 
 
 class TranscriptItem(Part):
+    """対訳の1発話"""
+
     id: str
     speaker: str
     speaker_name: str = ""
@@ -215,6 +233,8 @@ class TranscriptItem(Part):
 
 
 class Transcript(Doc):
+    """対訳"""
+
     schema_version: int = SCHEMA_VERSION
     engine_version: str
     title: str | None = None
@@ -228,6 +248,8 @@ class Transcript(Doc):
 
 
 class StageRecord(Part):
+    """1ステージの実行の記録"""
+
     status: Literal["running", "done", "failed"]
     adapter: str
     models: list[str] = Field(default_factory=list)
@@ -241,6 +263,8 @@ class StageRecord(Part):
 
 
 class Manifest(Doc):
+    """1話の実行の記録"""
+
     schema_version: int = SCHEMA_VERSION
     engine_version: str
     config_hash: str
@@ -253,22 +277,26 @@ class Manifest(Doc):
 # 番組名や紹介文の翻訳(`dub translate-text`)
 
 
-# 1つの話題の文章。前の訳を、後の訳の文脈に使う
 class TextItem(Doc):
+    """1つの話題の文章。前の訳を、後の訳の文脈に使う"""
+
     id: str
     context: str = ""  # 訳の手がかり(番組名など)。訳文には出ない
     texts: list[str]
 
 
 class Texts(Doc):
+    """入力は英語、出力は同じ形の日本語"""
+
     items: list[TextItem]
 
 
 # core とステージのプロセス間
 
 
-# コアがステージのプロセスに渡す依頼
 class StageRequest(Doc):
+    """コアがステージのプロセスに渡す依頼"""
+
     stage: str
     adapter: str
     params: dict[str, Any]
@@ -279,8 +307,9 @@ class StageRequest(Doc):
     engine_version: str
 
 
-# ステージがコアに返す記録
 class StageResult(Doc):
+    """ステージがコアに返す記録"""
+
     models: list[str] = Field(default_factory=list)
     metrics: dict[str, Any] = Field(default_factory=dict)
     fallbacks: int = 0

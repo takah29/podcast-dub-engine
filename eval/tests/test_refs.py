@@ -52,8 +52,8 @@ def test_speaker_without_calm_candidates_uses_the_cleanest(tmp_path):
     assert ref.text == "w0 w1 w2 end." and (tmp_path / ref.path).exists()
 
 
-# spans: (話者, 始め, 終わり)。S1 の手本と、その音声を返す
 def choose(tmp_path, spans):
+    """spans: (話者, 始め, 終わり)。S1 の手本と、その音声を返す"""
     sr = 16000
     x = np.zeros(sr * 30, dtype=np.float32)
     turns, segs = [], []

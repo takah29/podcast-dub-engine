@@ -7,6 +7,8 @@ LONG_SKIP = 5.0  # これより長く省いた所は、話題の切れ目とみ�
 
 @dataclass(frozen=True)
 class Clip:
+    """1文の音声"""
+
     utt_id: str
     speaker: str
     path: str
@@ -15,6 +17,8 @@ class Clip:
 
 @dataclass(frozen=True)
 class Gaps:
+    """文や発話の間の秒数"""
+
     speaker_change: float = 0.30
     same_speaker: float = 0.35
     sentence: float = 0.35
@@ -22,6 +26,8 @@ class Gaps:
 
 @dataclass(frozen=True)
 class Placed:
+    """並べる時刻の決まった音声"""
+
     clip: Clip
     start: float
 
@@ -31,15 +37,16 @@ class Placed:
 
 
 def gap_between(a: Clip, b: Clip, g: Gaps) -> float:
+    """2つの文の間の秒数"""
     if a.utt_id == b.utt_id:
         return g.sentence
     return g.same_speaker if a.speaker == b.speaker else g.speaker_change
 
 
-# 元の会話での、直前の発話からの間(発話の id → 秒)。spans は (id, 開始, 終了) の時刻順
 def natural_pauses(
     spans: list[tuple[str, float, float]], spoken: set[str], shortest: float, longest: float
 ) -> dict[str, float]:
+    """元の会話での、直前の発話からの間(発話の id → 秒)。spans は (id, 開始, 終了) の時刻順"""
     out: dict[str, float] = {}
     prev, skipped = None, False
     for uid, start, end in spans:
@@ -52,13 +59,13 @@ def natural_pauses(
     return out
 
 
-# 文を、間を空けて一列に置く。pauses は、発話ごとの直前の間
 def layout(
     clips: list[Clip],
     gaps: Gaps,
     offset: float = 0.0,
     pauses: dict[str, float] | None = None,
 ) -> list[Placed]:
+    """文を、間を空けて一列に置く。pauses は、発話ごとの直前の間"""
     out: list[Placed] = []
     for c in clips:
         start = offset
@@ -74,8 +81,8 @@ def layout(
     return out
 
 
-# 発話ごとの、日本語音声での開始・終了時刻
 def utterance_spans(placed: list[Placed]) -> dict[str, tuple[float, float]]:
+    """発話ごとの、日本語音声での開始・終了時刻"""
     spans: dict[str, tuple[float, float]] = {}
     for p in placed:
         s, _ = spans.get(p.clip.utt_id, (p.start, 0.0))

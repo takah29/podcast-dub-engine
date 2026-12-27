@@ -18,10 +18,12 @@ REPO, FILE = "unsloth/Qwen3.8-27B-GGUF", "Qwen3.8-27B-UD-IQ4_XS.gguf"
 
 
 class JudgeLLM:
-    # cache を渡すと、応答を保存して再利用する
+    """採点に使う LLM。with で起動と終了をする"""
+
     def __init__(
         self, repo: str = REPO, file: str = FILE, ctx: int = 8192, cache: Path | None = None
     ) -> None:
+        """cache を渡すと、応答を保存して再利用する"""
         self.cache = cache
         self.saved: dict[str, str] = {}
         self.asked: set[str] = set()
@@ -56,8 +58,8 @@ class JudgeLLM:
         self.proc.terminate()
         self.proc.wait(timeout=60)
 
-    # 同じ質問が続いたら、温度を上げて聞き直す
     def ask(self, prompt: str) -> str:
+        """同じ質問が続いたら、温度を上げて聞き直す"""
         key = hashlib.sha256(f"{self.name}\n{prompt}".encode()).hexdigest()
         if key in self.saved:
             self.asked.add(key)
@@ -70,6 +72,7 @@ class JudgeLLM:
         return out
 
     def _ask(self, prompt: str, temperature: float) -> str:
+        """同じ質問には保存した応答を返す"""
         body = {
             "messages": [{"role": "user", "content": prompt}],
             "temperature": temperature,

@@ -14,8 +14,8 @@ from ._polish import Done, windows
 Plans = dict[str, tuple[str, str]]  # 発話の id → (問題, 直した案)
 
 
-# 訳を原文と突き合わせ、意味のずれた発話を直す。審査で元の訳より良いとされた案だけを採り、その数を返す
 def review(llm: LlmAdapter, turns: list[Turn], done: Done, brief: Brief) -> int:
+    """訳を原文と突き合わせ、意味のずれた発話を直す。審査で元の訳より良いとされた案だけを採り、その数を返す"""
     text = brief.text(llm.ctx.meta)
     tries = [_find_fixes(llm, turns, done, brief, n) for n in range(llm.p["review_passes"])]
     fixed: set[str] = set()
@@ -33,8 +33,8 @@ def review(llm: LlmAdapter, turns: list[Turn], done: Done, brief: Brief) -> int:
     return len(fixed)
 
 
-# 校閲で見つけた問題と、直した案
 def _find_fixes(llm: LlmAdapter, turns: list[Turn], done: Done, brief: Brief, seed: int) -> Plans:
+    """校閲で見つけた問題と、直した案"""
     text = brief.text(llm.ctx.meta)
 
     def lines(ts: list[Turn]) -> str:
@@ -75,15 +75,15 @@ def _find_fixes(llm: LlmAdapter, turns: list[Turn], done: Done, brief: Brief, se
     return {i["id"]: (i["problem"], i["ja"]) for i in found if i["ja"] != done[i["id"]].ja}
 
 
-# 数字や人名の抜けた案など、審査するまでもなく悪いもの
 def _broken(old: str, new: str) -> bool:
+    """数字や人名の抜けた案など、審査するまでもなく悪いもの"""
     numbers = set(re.findall(r"\d+", old)) - set(re.findall(r"\d+", new))
     several = "\n" in new  # 前後の発話まで書いた案
     return bool(numbers or several or new_doubling(old, new) or lost_names(old, new))
 
 
-# 並べる順を入れ替えて2回比べ、どちらでも案が選ばれた発話の id を返す
 def _judge(llm: LlmAdapter, turns: list[Turn], done: Done, plans: Plans, brief: str) -> set[str]:
+    """並べる順を入れ替えて2回比べ、どちらでも案が選ばれた発話の id を返す"""
     pos = {t.id: i for i, t in enumerate(turns)}
 
     def better(k: str) -> bool:
@@ -111,8 +111,9 @@ def _judge(llm: LlmAdapter, turns: list[Turn], done: Done, plans: Plans, brief: 
     return {k for k, ok in zip(todo, llm.map(better, todo, "直した案の審査"), strict=True) if ok}
 
 
-# 日本語として壊れた所(助詞の誤り、余分な字)を直す
 def proofread(llm: LlmAdapter, done: Done) -> None:
+    """日本語として壊れた所(助詞の誤り、余分な字)を直す"""
+
     def one(k: str) -> str:
         old = done[k].ja
         user = P.PROOF_USER.format(ja=old)

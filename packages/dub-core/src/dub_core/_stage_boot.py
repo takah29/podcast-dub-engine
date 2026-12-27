@@ -6,6 +6,7 @@ from pathlib import Path
 
 
 def _load_core():
+    """ステージの環境から、dub_core を読めるようにする"""
     pkg = Path(__file__).resolve().parent
     # 先頭に入る dub_core/ 自体を外す
     sys.path[:] = [p for p in sys.path if not p or Path(p).resolve() != pkg]

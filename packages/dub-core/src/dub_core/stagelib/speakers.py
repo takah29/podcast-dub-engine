@@ -8,12 +8,13 @@ MAX_WEIGHT = 20.0  # 話者の平均をとるときの、1発話の重みの上�
 
 
 def _unit(v: np.ndarray) -> np.ndarray | None:
+    """長さを1にする"""
     n = float(np.linalg.norm(v))
     return v / n if n > 1e-6 else None
 
 
-# 近い声を順にまとめ、近さの平均が similar を下回ったら止める。まとまりの番号を返す
 def voice_groups(vectors: np.ndarray, similar: float) -> list[int]:
+    """近い声を順にまとめ、近さの平均が similar を下回ったら止める。まとまりの番号を返す"""
     sim = vectors @ vectors.T
     np.fill_diagonal(sim, -np.inf)
     label, size = np.arange(len(vectors)), np.ones(len(vectors))
@@ -30,6 +31,8 @@ def voice_groups(vectors: np.ndarray, similar: float) -> list[int]:
 
 @dataclass(frozen=True)
 class Limits:
+    """見直しの基準。sec は秒、ほかは声の近さ"""
+
     min_sec: float = 1.0
     min_similar: float = 0.35
     margin: float = 0.04
@@ -40,17 +43,18 @@ class Limits:
     group_sec: float = 20.0
 
 
-# 発話ごとの話者を、声の近さで見直す。
-# - 1人の中に、近さが group を下回り、group_sec 以上話すまとまりがあれば、別の話者に分ける
-# - 別の話者の声に近い発話を、差の大きいものから1つずつ移す
-# - split_sec 以上の発話が、どの話者とも split より離れていれば、新しい話者にする
-# - 近さが merge 以上の話者は、1人にまとめる
 def recheck_speakers(
     speakers: list[str],
     vectors: list[np.ndarray | None],
     seconds: list[float],
     limits: Limits | None = None,
 ) -> list[str]:
+    """発話ごとの話者を、声の近さで見直す。
+    - 1人の中に、近さが group を下回り、group_sec 以上話すまとまりがあれば、別の話者に分ける
+    - 別の話者の声に近い発話を、差の大きいものから1つずつ移す
+    - split_sec 以上の発話が、どの話者とも split より離れていれば、新しい話者にする
+    - 近さが merge 以上の話者は、1人にまとめる
+    """
     r = _Recheck(speakers, vectors, seconds, limits or Limits())
     r.move_closer()
     for who in sorted(set(r.spk)):
@@ -62,6 +66,8 @@ def recheck_speakers(
 
 
 class _Recheck:
+    """話者の見直しの途中の状態"""
+
     def __init__(
         self,
         speakers: list[str],
@@ -76,26 +82,29 @@ class _Recheck:
             i for i, v in enumerate(vectors) if v is not None and seconds[i] >= limits.min_sec
         ]
 
-    # 発話の声の、長さで重みを付けた平均
     def center(self, idx: list[int]) -> np.ndarray | None:
+        """発話の声の、長さで重みを付けた平均"""
         vs = [self.vectors[i] * min(self.seconds[i], MAX_WEIGHT) for i in idx]
         return _unit(np.sum(vs, axis=0)) if vs else None
 
     def mean(self, who: str, without: int | None = None) -> np.ndarray | None:
+        """話者の声の平均。without の発話は除く"""
         return self.center([i for i in self.ok if self.spk[i] == who and i != without])
 
     def means(self) -> dict[str, np.ndarray]:
+        """話者 → 声の平均"""
         return {s: m for s in sorted(set(self.spk)) if (m := self.mean(s)) is not None}
 
     def total(self, idx: list[int]) -> float:
         return sum(self.seconds[i] for i in idx)
 
     def new_name(self) -> str:
+        """まだ使っていない話者の記号"""
         used = (int(s[1:]) for s in [*self.given, *self.spk] if s[1:].isdigit())
         return f"S{max(used, default=0) + 1}"
 
-    # 別の話者の声に近い発話を、差の大きいものから移す
     def move_closer(self) -> None:
+        """別の話者の声に近い発話を、差の大きいものから移す"""
         for _ in self.ok:
             best = self._best_move()
             if best is None:
@@ -104,6 +113,7 @@ class _Recheck:
             self.spk[i] = who
 
     def _best_move(self) -> tuple[int, str] | None:
+        """移すと一番近くなる (発話, 移す先)"""
         means, top, best = self.means(), 0.0, None
         for i in self.ok:
             own = self.mean(self.spk[i], without=i)
@@ -119,8 +129,8 @@ class _Recheck:
                     top, best = gain, (i, s)
         return best
 
-    # 1人にまとめられた、よく話す複数の人を分ける
     def split_groups(self, who: str) -> None:
+        """1人にまとめられた、よく話す複数の人を分ける"""
         people = self._people(who)
         if len(people) < 2:
             return
@@ -139,8 +149,8 @@ class _Recheck:
                 n = home[min(home, key=lambda j: abs(j - i))]
             self.spk[i] = names[n]
 
-    # 1人の発話を声でまとめ、group_sec 以上話すまとまりを、長い順に返す
     def _people(self, who: str) -> list[list[int]]:
+        """1人の発話を声でまとめ、group_sec 以上話すまとまりを、長い順に返す"""
         long = [i for i in self.ok if self.spk[i] == who and self.seconds[i] >= self.lim.split_sec]
         if len(long) < 2:
             return []
@@ -151,8 +161,8 @@ class _Recheck:
         people = [g for g in groups.values() if self.total(g) >= self.lim.group_sec]
         return sorted(people, key=lambda g: -self.total(g))
 
-    # どの話者とも離れた発話を、新しい話者にする
     def split_strangers(self) -> None:
+        """どの話者とも離れた発話を、新しい話者にする"""
         for _ in self.ok:
             means, far = self.means(), []
             for i in self.ok:
@@ -166,8 +176,8 @@ class _Recheck:
             self.spk[min(far)[1]] = self.new_name()
             self.move_closer()
 
-    # 声の近い話者を、長く話す方にまとめる
     def merge_same(self) -> None:
+        """声の近い話者を、長く話す方にまとめる"""
         while True:
             means = self.means()
             near = [(float(means[a] @ means[b]), a, b) for a in means for b in means if a < b]

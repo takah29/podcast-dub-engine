@@ -11,22 +11,23 @@ from . import _prompts as P
 from ._llm import LlmAdapter, split_script
 
 
-# 話者と用語。訳の中でそろえる表記を持つ
 @dataclass
 class Brief:
+    """話者と用語。訳の中でそろえる表記を持つ"""
+
     speakers: list[SpeakerStyle] = field(default_factory=list)
     terms: dict[str, str] = field(default_factory=dict)  # 用語 → 表記
     english: dict[str, str] = field(default_factory=dict)  # 話者のID → 名前の英語の綴り
     persons: list[str] = field(default_factory=list)  # 用語のうち、人の名前(英語の綴り)
 
-    # 訳を読み上げ用の表記にし、名前をそろえる
     def tidy(self, ja: str, terms: dict[str, str] | None = None) -> str:
+        """訳を読み上げ用の表記にし、名前をそろえる"""
         people = [s.name for s in self.speakers]
         ja = finish(spoken_form(ja.strip(), terms))
         return unify_names(ja, [*people, *self.terms.values()], people)
 
-    # 人名の表記を ja(英語の綴り → カタカナ)に替える
     def rename(self, ja: dict[str, str]) -> None:
+        """人名の表記を ja(英語の綴り → カタカナ)に替える"""
         for s in self.speakers:
             s.name = ja.get(self.english.get(s.speaker, ""), s.name)
         # 話者の名前も、用語としてそろえる
@@ -42,8 +43,8 @@ class Brief:
         return "\n".join([*lines, "", "# 用語(この表記で読み上げる)", *terms])
 
 
-# 分けて読ませた下調べをまとめる。食い違えば、先の部分(a)に合わせる
 def merge_briefs(a: dict, b: dict) -> dict:
+    """分けて読ませた下調べをまとめる。食い違えば、先の部分(a)に合わせる"""
     speakers = {s["speaker"]: s for s in a["speakers"]}
     for s in b["speakers"]:
         if not speakers.get(s["speaker"], {}).get("name"):
@@ -56,6 +57,7 @@ def merge_briefs(a: dict, b: dict) -> dict:
 
 
 def _known(d: dict, glossary: dict[str, str], people: list[str]) -> str:
+    """前の部分で分かった話者と用語を、質問に添える形にする"""
     out = ""
     if terms := {**{t["en"]: t["ja"] for t in d["terms"]}, **glossary}:
         rows = "".join(f"- {k} → {v}\n" for k, v in terms.items())
@@ -70,6 +72,7 @@ def _known(d: dict, glossary: dict[str, str], people: list[str]) -> str:
 
 
 def make_brief(llm: LlmAdapter, turns: list[Turn]) -> Brief:
+    """台本から、話者の名前と用語の訳を調べる"""
     glossary = llm.ctx.meta.glossary
     lines = [f"{t.speaker}: {t.text}" for t in turns]
     # 同梱の声は、話者の名前で覚えている

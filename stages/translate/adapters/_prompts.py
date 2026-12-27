@@ -241,6 +241,7 @@ PICK_USER = """番組の回: {title}
 
 
 def obj(**props) -> dict:
+    """JSON スキーマのオブジェクト"""
     return {
         "type": "object",
         "properties": props,
@@ -250,6 +251,7 @@ def obj(**props) -> dict:
 
 
 def arr(items: dict) -> dict:
+    """JSON スキーマの配列"""
     return {"type": "array", "items": items}
 
 

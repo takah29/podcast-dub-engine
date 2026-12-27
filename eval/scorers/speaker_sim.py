@@ -30,6 +30,7 @@ cache = {}
 
 
 def emb(path):
+    """声の特徴ベクトル"""
     if path not in cache:
         x, sr = sf.read(path, dtype="float32", always_2d=True)
         x = AF.resample(torch.from_numpy(x.mean(1)), sr, 16000)

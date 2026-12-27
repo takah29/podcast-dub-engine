@@ -12,6 +12,8 @@ def ffmpeg(*args: str) -> None:
 
 
 class AdapterImpl(Adapter):
+    """音声の形式をそろえ、話している区間を見つける"""
+
     DEFAULTS = {"threshold": 0.5, "min_silence_ms": 200, "min_speech_ms": 150}
 
     def run(self, ctx: StageContext) -> None:
