@@ -7,8 +7,10 @@ from irodori_tts.checkpoint import download_hf_checkpoint
 from irodori_tts.inference_runtime import InferenceRuntime, RuntimeKey
 from irodori_tts.request import SamplingRequest
 
-from .._common import COMMON_DEFAULTS, DESIGN_TEXT, Job, TtsAdapter
+from .._common import TtsAdapter
 from .._ja_ref import japanese_refs
+from .._model import COMMON_DEFAULTS, Job
+from .._voices import DESIGN_TEXT
 
 
 class AdapterImpl(TtsAdapter):

@@ -12,8 +12,11 @@ import soundfile as sf
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "stages" / "tts"))
-from adapters import _common as tts
-from adapters import _gpu
+from adapters import _gpu, _reader
+from adapters._audio import CUT_LEVEL, end_level
+from adapters._common import TtsAdapter
+from adapters._model import COMMON_DEFAULTS
+from adapters._voices import fill_presets
 from dub_core.schemas import (
     Meta,
     Qc,
@@ -26,6 +29,7 @@ from dub_core.schemas import (
     Turn,
     Turns,
 )
+from dub_core.stagelib.jatext import split_sentences
 
 SR = 16000
 X = "かきくけこさしすせそたちつてと。"
@@ -72,13 +76,13 @@ def fake_hear(ctx, model, paths) -> list[str]:
         assert ctx.path(p).exists()
         name, n = Path(p).stem.split(".")
         utt, index = name.split("_")
-        text = tts.split_sentences(items[utt], 80, 12)[int(index)]
+        text = split_sentences(items[utt], 80, 12)[int(index)]
         out.append(Said.wrong.get((text, int(n)), text))
     return out
 
 
-class FakeTts(tts.TtsAdapter):
-    DEFAULTS = {**tts.COMMON_DEFAULTS, "chain": True}
+class FakeTts(TtsAdapter):
+    DEFAULTS = {**COMMON_DEFAULTS, "chain": True}
 
     def load(self, ctx) -> str:
         Said.events.append("読み込む")
@@ -144,7 +148,7 @@ def reset() -> None:
 
 @pytest.fixture(autouse=True)
 def fake_models(monkeypatch):
-    monkeypatch.setattr(tts, "hear", fake_hear)
+    monkeypatch.setattr(_reader, "hear", fake_hear)
     reset()
 
 
@@ -160,7 +164,7 @@ def records(wd: Path) -> dict:
 def assert_consistent(wd: Path) -> None:
     for rel, hit in records(wd).items():
         if not hit["segment"]:
-            assert all((wd / p).exists() for p in tts._files(rel, hit))
+            assert all((wd / p).exists() for p in _reader.files(rel, hit))
             continue
         f = wd / rel
         assert f.exists(), rel
@@ -175,7 +179,7 @@ def wavs(wd: Path) -> dict[str, bytes]:
 @pytest.fixture(scope="module")
 def baseline(tmp_path_factory):
     mp = pytest.MonkeyPatch()
-    mp.setattr(tts, "hear", fake_hear)
+    mp.setattr(_reader, "hear", fake_hear)
     reset()
     ctx = make_workdir(tmp_path_factory.mktemp("baseline"))
     run(ctx)
@@ -235,7 +239,7 @@ def test_voices_yaml_survives_a_failed_write(tmp_path, monkeypatch):
     with monkeypatch.context() as m:
         half_then_fail(m, "voices.yaml")
         with pytest.raises(OSError):
-            a._fill_presets({}, {"S1": ref}, {"S1": "佐藤"}, {"S1": 10.0})
+            fill_presets(a, {}, {"S1": ref}, {"S1": "佐藤"}, {"S1": 10.0})
     assert path.read_bytes() == before
 
 
@@ -351,14 +355,14 @@ def test_out_of_memory_is_retried(monkeypatch):
             raise errors.pop()
         return x
 
-    assert tts.with_memory(work, 7) == 7 and len(freed) == 2
+    assert _gpu.with_memory(work, 7) == 7 and len(freed) == 2
     errors += [RuntimeError("CUDA out of memory")] * 9
     with pytest.raises(RuntimeError, match="out of memory"):
-        tts.with_memory(work, 7)
+        _gpu.with_memory(work, 7)
     errors[:] = [RuntimeError("別の失敗")]
     freed.clear()
     with pytest.raises(RuntimeError, match="別の失敗"):
-        tts.with_memory(work, 7)
+        _gpu.with_memory(work, 7)
     assert not freed
 
 
@@ -451,4 +455,4 @@ def test_cut_off_sentences_are_read_again_before_the_check(tmp_path):
     assert [segs[t].tries[0].cuts for t in (X, Y)] == [1, 3]
     assert segs[X].attempts == segs[Y].attempts == 1 and segs[Y].status == "ok"
     x, sr = sf.read(ctx.path(segs[X].path), dtype="float32")
-    assert tts.end_level(x, sr) < tts.CUT_LEVEL
+    assert end_level(x, sr) < CUT_LEVEL

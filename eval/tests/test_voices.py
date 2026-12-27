@@ -10,14 +10,17 @@ import pytest
 import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "stages" / "tts"))
-from adapters import _common
-from adapters._common import (
-    COMMON_DEFAULTS,
+from adapters import _reader
+from adapters._common import TtsAdapter
+from adapters._model import COMMON_DEFAULTS, Job
+from adapters._voices import (
     VOICES_DIR,
-    Job,
-    TtsAdapter,
     assign_presets,
+    fill_presets,
+    given_voices,
     load_presets,
+    standard_refs,
+    voice_ref,
 )
 from dub_core.schemas import Ref
 from dub_core.stagelib.pitch import median_pitch, octaves
@@ -56,32 +59,32 @@ def test_voice_matches_by_name_or_label(tmp_path):
     a = make(
         FakeDesign, tmp_path, {"Alex Host": {"style": "calm"}, "S2": {"design": "x"}, "誰": {}}
     )
-    assert a._voices(["S1", "S2"], NAMES) == {"S1": {"style": "calm"}, "S2": {"design": "x"}}
+    assert given_voices(a, ["S1", "S2"], NAMES) == {"S1": {"style": "calm"}, "S2": {"design": "x"}}
     assert len(a.logs) == 1 and "誰" in a.logs[0]
 
 
 @pytest.mark.parametrize("v", [{"reff": "x"}, {"ref": "/a", "design": "b"}, {"style": "calm"}])
 def test_bad_voice_is_rejected(tmp_path, v):
     with pytest.raises(ValueError):
-        make(Fake, tmp_path, {"S1": v})._voices(["S1"], {})
+        given_voices(make(Fake, tmp_path, {"S1": v}), ["S1"], {})
 
 
 def test_own_reference_is_copied_to_show_dir(tmp_path):
     src = tmp_path / "me.flac"
     sf.write(src, np.full((8000 * 6, 2), 0.2), 8000)
-    r = make(Fake, tmp_path, {})._voice_ref("S1", {"ref": str(src), "text": "こんにちは。"})
+    r = voice_ref(make(Fake, tmp_path, {}), "S1", {"ref": str(src), "text": "こんにちは。"})
     assert Path(r.path).parent == tmp_path / "show" / "voices"
     assert r.duration == pytest.approx(6) and r.text == "こんにちは。"
     with pytest.raises(ValueError):
-        make(Fake, tmp_path, {})._voice_ref("S1", {"ref": "me.flac"})
+        voice_ref(make(Fake, tmp_path, {}), "S1", {"ref": "me.flac"})
 
 
 def test_designed_voice_is_reused(tmp_path):
     a = make(FakeDesign, tmp_path, {})
-    first, again = (a._voice_ref(s, {"design": "落ち着いた低めの声"}) for s in ("S1", "S2"))
+    first, again = (voice_ref(a, s, {"design": "落ち着いた低めの声"}) for s in ("S1", "S2"))
     assert first.path == again.path and a.made == 1
     with pytest.raises(ValueError):
-        make(Fake, tmp_path / "b", {})._voice_ref("S1", {"design": "x"})
+        voice_ref(make(Fake, tmp_path / "b", {}), "S1", {"design": "x"})
 
 
 def test_bundled_voices_are_complete():
@@ -116,10 +119,10 @@ def test_named_speaker_keeps_voice_next_time(tmp_path):
     refs = {"S1": Ref(speaker="S1"), "S2": Ref(speaker="S2")}
     (tmp_path / "show").mkdir()
     first: dict = {}
-    make(Fake, tmp_path, {})._fill_presets(first, refs, NAMES, {"S1": 5, "S2": 1})
+    fill_presets(make(Fake, tmp_path, {}), first, refs, NAMES, {"S1": 5, "S2": 1})
     again: dict = {}
     swapped = {"S2": "Alex Host"}
-    make(Fake, tmp_path, {})._fill_presets(again, refs, swapped, {"S1": 5, "S2": 1})
+    fill_presets(make(Fake, tmp_path, {}), again, refs, swapped, {"S1": 5, "S2": 1})
     assert again["S2"]["preset"] == first["S1"]["preset"] != again["S1"]["preset"]
 
 
@@ -145,7 +148,7 @@ def test_remembered_voices_do_not_collide(tmp_path):
     refs = {"S1": Ref(speaker="S1"), "S2": Ref(speaker="S2")}
     voices: dict = {}
     names = {"S1": "Guest", "S2": "Host"}
-    make(Fake, tmp_path, {})._fill_presets(voices, refs, names, {"S1": 9, "S2": 1})
+    fill_presets(make(Fake, tmp_path, {}), voices, refs, names, {"S1": 9, "S2": 1})
     assert voices["S2"]["preset"] == "soft-female-1" != voices["S1"]["preset"]
 
 
@@ -164,11 +167,11 @@ def fallback_case(tmp_path, monkeypatch, ref):
     (tmp_path / "tts").mkdir(exist_ok=True)
     a.ctx.path = lambda *p: tmp_path.joinpath(*p)
     refs = {"S1": ref}
-    a.standard = a._standard(refs, {}, {"S1": 1})
+    a.standard = standard_refs(a, refs, {}, {"S1": 1})
     a.name = "fake"
-    monkeypatch.setattr(_common, "free_gpu_memory", lambda: None)
+    a.unload = lambda: None
     monkeypatch.setattr(
-        _common, "hear", lambda *_: ["こんにちは、皆さん。" if a.good else "まったく違う文"]
+        _reader, "hear", lambda *_: ["こんにちは、皆さん。" if a.good else "まったく違う文"]
     )
     job = Job("u0001", 0, "こんにちは、皆さん。", ref)
     return a, job
@@ -179,7 +182,7 @@ def test_failed_sentence_keeps_the_speakers_voice(tmp_path, monkeypatch):
     a, job = fallback_case(tmp_path, monkeypatch, Ref(speaker="S1", path="s1.wav", duration=9))
     logs: list[str] = []
     a.ctx.log = logs.append
-    seg = a.read([job], ["tts/u0001_00.wav"])[0]
+    seg = _reader.Reader(a, [job], a.standard).read()[0]
     assert (seg.status, seg.heard) == ("failed", "まったく違う文")
     assert (tmp_path / seg.path).exists()
     assert "読みの違い" in logs[-1]
@@ -187,13 +190,13 @@ def test_failed_sentence_keeps_the_speakers_voice(tmp_path, monkeypatch):
 
 def test_speaker_without_reference_uses_standard_voice(tmp_path, monkeypatch):
     a, job = fallback_case(tmp_path, monkeypatch, Ref(speaker="S1", origin="none"))
-    seg = a.read([replace(job, ref=a.standard["S1"])], ["tts/u0001_00.wav"])[0]
+    seg = _reader.Reader(a, [replace(job, ref=a.standard["S1"])], a.standard).read()[0]
     assert seg.status == "fallback"
 
 
 def test_chosen_voice_has_no_fallback(tmp_path):
     a = make(Fake, tmp_path, {})
-    assert a._standard({"S1": Ref(speaker="S1")}, {"S1": {"preset": "soft-male-1"}}, {}) == {}
+    assert standard_refs(a, {"S1": Ref(speaker="S1")}, {"S1": {"preset": "soft-male-1"}}, {}) == {}
 
 
 def test_reference_far_from_the_original_voice_is_rejected():

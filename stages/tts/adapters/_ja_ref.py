@@ -13,8 +13,11 @@ from dub_core.schemas import Ref
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.pitch import median_pitch, octaves
 
-from ._common import Job, spawn, too_long, trim_silence
+from ._audio import too_long, trim_silence
 from ._gpu import with_memory
+from ._model import Job
+from ._spawn import spawn
+from ._voices import ref_pitch
 
 MAKER = "voxcpm2"
 # 手本に読ませる文
@@ -69,7 +72,7 @@ class AdapterImpl(Adapter):
         tts.load(ctx)
         for j in self.p["jobs"]:
             ref, clips = Ref.model_validate(j["ref"]), []
-            pitch = tts._ref_pitch(ref)
+            pitch = ref_pitch(ctx, ref)
             for i, text in enumerate(TEXTS):
                 x, sr = self._read(Job(ref.speaker, i, text, ref), pitch)
                 clips += [x, np.zeros(int(GAP * sr), dtype=np.float32)]

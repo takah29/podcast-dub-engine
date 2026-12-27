@@ -6,7 +6,10 @@ from dub_core.stage_api import StageContext
 from huggingface_hub import snapshot_download
 from voxcpm import VoxCPM
 
-from .._common import COMMON_DEFAULTS, DESIGN_TEXT, Job, TtsAdapter, max_seconds
+from .._audio import max_seconds
+from .._common import TtsAdapter
+from .._model import COMMON_DEFAULTS, Job
+from .._voices import DESIGN_TEXT
 
 
 class AdapterImpl(TtsAdapter):

@@ -8,7 +8,8 @@ import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "stages" / "tts"))
 from adapters import _ja_ref
-from adapters._common import COMMON_DEFAULTS, TtsAdapter
+from adapters._common import TtsAdapter
+from adapters._model import COMMON_DEFAULTS
 from dub_core.schemas import Ref
 from dub_core.stagelib.pitch import median_pitch
 
