@@ -5,8 +5,14 @@ import signal
 import sys
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import __version__
+
+if TYPE_CHECKING:
+    from .config import Config
+    from .runner import Runner
+    from .schemas import Meta
 
 EXIT_OK, EXIT_FAILED, EXIT_FALLBACK, EXIT_BUSY, EXIT_USAGE = 0, 1, 2, 3, 64
 
@@ -72,77 +78,16 @@ def main(argv: list[str] | None = None) -> None:
 def run(argv: list[str] | None = None) -> int:
     ap = build_parser()
     a = ap.parse_args(argv)
-    # --help / --version を軽くするため、ここで import する
-    from .config import load_config, load_selected, save_selected
-    from .envs import EnvError, adapter_stages, setup_all
-    from .fsutil import write_atomic
-    from .runner import STAGE_NAMES, TEXT, BusyError, Runner, StageError, run_lock
-    from .schemas import Meta, Texts
+    # --help / --version を軽くするため、使うものは関数の中で import する
+    from .envs import EnvError
+    from .runner import BusyError, StageError
 
-    def on_term(*_):
-        raise KeyboardInterrupt  # ステージのプロセスを止めてから終わるため
-
-    signal.signal(signal.SIGTERM, on_term)
+    signal.signal(signal.SIGTERM, _on_term)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
+    commands = {"setup": _setup, "translate-text": _translate_text, "run": _convert}
     try:
-        if a.cmd == "setup":
-            known = adapter_stages()
-            if bad := [n for n in a.adapter if n not in known]:
-                ap.error(f"未知の adapter: {', '.join(bad)}({', '.join(sorted(known))})")
-            chosen = {known[n]: n for n in a.adapter}
-            if len(chosen) < len(set(a.adapter)):
-                ap.error("同じステージの adapter は、1つだけ選んでください")
-            with run_lock(wait=True):
-                selected = load_selected() | chosen
-                setup_all(load_config(a.config, selected), models=not a.no_models)
-                if chosen:
-                    save_selected(selected)
-            return EXIT_OK
-        config = load_config(a.config)
-
-        if a.cmd == "translate-text":
-            Texts.load(a.input)
-            with run_lock(wait=a.wait), tempfile.TemporaryDirectory(prefix="dub-text-") as tmp:
-                work = Path(tmp)
-                done = work / TEXT.outputs[0]
-
-                def log(line: str) -> None:
-                    if done.exists():  # 1件ごとに渡す
-                        write_atomic(a.output, done.read_bytes())
-                    print(line)
-
-                Runner(config, work, work / "show", a.input, Meta(), log).translate_text()
-                write_atomic(a.output, done.read_bytes())
-            return EXIT_OK
-
-        names = [a.name] if a.cmd == "stage" else a.force
-        for n in names:
-            if n not in STAGE_NAMES:
-                ap.error(f"未知のステージ: {n}({', '.join(STAGE_NAMES)})")
-        meta = Meta.load(a.meta) if a.meta else Meta()
-        if meta.transcript_path and a.meta:
-            # meta ファイルからの相対パス
-            meta.transcript_path = str((a.meta.resolve().parent / meta.transcript_path).resolve())
-        if a.keep_jingles:
-            config.stages["assemble"].params["keep_jingles"] = True
-        for stage, name in load_selected().items():
-            if config.stages[stage].adapter == name:
-                print(f"{stage}: {name} を使います(dub setup で選択)")
-        with run_lock(wait=a.wait):
-            runner = Runner(
-                config=config,
-                workdir=a.workdir,
-                show_dir=a.show_dir or a.workdir / "show",
-                source=a.audio,
-                meta=meta,
-            )
-            if a.cmd == "stage":
-                runner.run_stage(a.name, force=a.force)
-                return EXIT_OK
-            fallback = runner.run_all(force=set(a.force))
-        print(f"完了: {runner.workdir / 'ja.mp3'}")
-        return EXIT_FALLBACK if fallback else EXIT_OK
+        return commands.get(a.cmd, _run_stage)(ap, a)
     except BusyError as e:
         print(f"dub: {e}", file=sys.stderr)
         return EXIT_BUSY
@@ -152,6 +97,107 @@ def run(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("dub: 中断しました(再実行すると続きから再開します)", file=sys.stderr)
         return EXIT_FAILED
+
+
+# ステージのプロセスを止めてから終わるため
+def _on_term(*_) -> None:
+    raise KeyboardInterrupt
+
+
+def _setup(ap: Parser, a: argparse.Namespace) -> int:
+    from .config import load_config, load_selected, save_selected
+    from .envs import adapter_stages, setup_all
+    from .runner import run_lock
+
+    known = adapter_stages()
+    if bad := [n for n in a.adapter if n not in known]:
+        ap.error(f"未知の adapter: {', '.join(bad)}({', '.join(sorted(known))})")
+    chosen = {known[n]: n for n in a.adapter}
+    if len(chosen) < len(set(a.adapter)):
+        ap.error("同じステージの adapter は、1つだけ選んでください")
+    with run_lock(wait=True):
+        selected = load_selected() | chosen
+        setup_all(load_config(a.config, selected), models=not a.no_models)
+        if chosen:
+            save_selected(selected)
+    return EXIT_OK
+
+
+def _translate_text(ap: Parser, a: argparse.Namespace) -> int:
+    from .config import load_config
+    from .fsutil import write_atomic
+    from .runner import TEXT, Runner, run_lock
+    from .schemas import Meta, Texts
+
+    config = load_config(a.config)
+    Texts.load(a.input)
+    with run_lock(wait=a.wait), tempfile.TemporaryDirectory(prefix="dub-text-") as tmp:
+        work = Path(tmp)
+        done = work / TEXT.outputs[0]
+
+        def log(line: str) -> None:
+            if done.exists():  # 1件ごとに渡す
+                write_atomic(a.output, done.read_bytes())
+            print(line)
+
+        Runner(config, work, work / "show", a.input, Meta(), log).translate_text()
+        write_atomic(a.output, done.read_bytes())
+    return EXIT_OK
+
+
+def _convert(ap: Parser, a: argparse.Namespace) -> int:
+    from .runner import run_lock
+
+    config, meta = _inputs(ap, a, a.force)
+    with run_lock(wait=a.wait):
+        runner = _runner(a, config, meta)
+        fallback = runner.run_all(force=set(a.force))
+    print(f"完了: {runner.workdir / 'ja.mp3'}")
+    return EXIT_FALLBACK if fallback else EXIT_OK
+
+
+def _run_stage(ap: Parser, a: argparse.Namespace) -> int:
+    from .runner import run_lock
+
+    config, meta = _inputs(ap, a, [a.name])
+    with run_lock(wait=a.wait):
+        _runner(a, config, meta).run_stage(a.name, force=a.force)
+    return EXIT_OK
+
+
+# 設定と、番組の情報。stages は引数で指定されたステージ
+def _inputs(ap: Parser, a: argparse.Namespace, stages: list[str]) -> tuple[Config, Meta]:
+    from .config import load_config, load_selected
+    from .runner import STAGE_NAMES
+    from .schemas import Meta
+
+    config = load_config(a.config)
+    for n in stages:
+        if n not in STAGE_NAMES:
+            ap.error(f"未知のステージ: {n}({', '.join(STAGE_NAMES)})")
+    meta = Meta.load(a.meta) if a.meta else Meta()
+    if meta.transcript_path and a.meta:
+        # meta ファイルからの相対パス
+        meta.transcript_path = str((a.meta.resolve().parent / meta.transcript_path).resolve())
+    if a.keep_jingles:
+        config.stages["assemble"].params["keep_jingles"] = True
+    for stage, name in load_selected().items():
+        if config.stages[stage].adapter == name:
+            print(f"{stage}: {name} を使います(dub setup で選択)")
+    return config, meta
+
+
+# 作業ディレクトリに書くので、ロックを取ってから作る
+def _runner(a: argparse.Namespace, config: Config, meta: Meta) -> Runner:
+    from .runner import Runner
+
+    return Runner(
+        config=config,
+        workdir=a.workdir,
+        show_dir=a.show_dir or a.workdir / "show",
+        source=a.audio,
+        meta=meta,
+    )
 
 
 if __name__ == "__main__":

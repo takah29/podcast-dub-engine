@@ -240,6 +240,49 @@ def test_waiting_for_lock_is_shown(dummy):
     assert out.strip() == "got" and "始めます" in err
 
 
+def test_busy_run_leaves_the_workdir_alone(dummy):
+    tmp, audio, _ = dummy
+    with runner.run_lock():
+        assert cli.run(["run", str(audio), "--workdir", str(tmp / "w")]) == cli.EXIT_BUSY
+    assert not (tmp / "w").exists()
+
+
+def test_single_stage(dummy, capsys):
+    tmp, audio, _ = dummy
+    work = ["--workdir", str(tmp / "w")]
+    assert cli.run(["stage", "prepare", *work]) == cli.EXIT_FAILED  # 初回は音声が要る
+    assert "入力の音声" in capsys.readouterr().err
+    assert cli.run(["stage", "prepare", "--audio", str(audio), *work]) == cli.EXIT_OK
+    assert list(started(tmp / "w")[0]["stages"]) == ["prepare"]
+    capsys.readouterr()
+    assert cli.run(["stage", "prepare", *work]) == cli.EXIT_OK
+    assert "スキップ" in capsys.readouterr().out
+    assert cli.run(["stage", "prepare", "--force", *work]) == cli.EXIT_OK
+    assert "スキップ" not in capsys.readouterr().out
+    for args in (["stage", "nope"], ["run", str(audio), "--force", "nope"]):
+        with pytest.raises(SystemExit) as e:
+            cli.run([*args, *work])
+        assert e.value.code == cli.EXIT_USAGE
+
+
+def test_meta_and_jingles_reach_the_stage(dummy, monkeypatch):
+    tmp, audio, _ = dummy
+    (tmp / "m").mkdir()
+    (tmp / "m/meta.json").write_text('{"title": "T", "transcript_path": "t.txt"}')
+    seen = {}
+
+    class Fake(runner.Runner):
+        def run_all(self, force):
+            seen.update(meta=self.meta, params=self.config.stages["assemble"].params, force=force)
+            return False
+
+    monkeypatch.setattr(runner, "Runner", Fake)
+    args = ["--meta", str(tmp / "m/meta.json"), "--keep-jingles", "--force", "asr"]
+    assert cli.run(["run", str(audio), "--workdir", str(tmp / "w"), *args]) == cli.EXIT_OK
+    assert seen["meta"].transcript_path == str((tmp / "m/t.txt").resolve())
+    assert seen["params"]["keep_jingles"] is True and seen["force"] == {"asr"}
+
+
 def test_usage_error_does_not_look_like_fallback():
     with pytest.raises(SystemExit) as e:
         cli.run(["run"])
