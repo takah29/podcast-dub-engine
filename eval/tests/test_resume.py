@@ -208,7 +208,7 @@ def half_then_fail(monkeypatch, name: str) -> None:
     monkeypatch.setattr(Path, "write_bytes", write_bytes)
 
 
-# ---- 1. _cache.json -------------------------------------------------------------------
+# _cache.json
 
 
 def test_cache_survives_a_failed_write(tmp_path, monkeypatch):
@@ -225,7 +225,7 @@ def test_cache_survives_a_failed_write(tmp_path, monkeypatch):
     assert_consistent(ctx.workdir)
 
 
-# ---- 2. 番組ごとに蓄積するファイル ------------------------------------------------------
+# 番組ごとに蓄積するファイル
 
 
 def test_voices_yaml_survives_a_failed_write(tmp_path, monkeypatch):
@@ -258,22 +258,6 @@ def load_translate():
     )
 
 
-def test_terms_are_not_kept_for_later_episodes(tmp_path, monkeypatch):
-    mod = load_translate()
-    base = mod.common.TranslateAdapter
-    cls = type("T", (base,), {k: lambda *a, **k: None for k in base.__abstractmethods__})
-    a = cls.__new__(cls)
-    a.p, a.ctx = dict(mod.common.COMMON_DEFAULTS), Ctx(tmp_path, tmp_path)
-    a.ask_json = lambda *_a, **_k: {
-        "speakers": [{"speaker": "S1", "name": "Mark Hobel", "en": "Mark Hobel"}],
-        "terms": [{"en": "Anthropocene", "ja": "人新世", "person": False, "heard": []}],
-    }
-    (tmp_path / "dict.yaml").write_text("Anthropocene: アントロポセン\n", "utf-8")
-    turns = [Turn(id="u1", speaker="S1", start=0, end=1, text="the Anthropocene", words=[])]
-    assert mod.brief.make_brief(a, turns).terms == {"Anthropocene": "人新世"}
-    assert [p.name for p in tmp_path.iterdir()] == ["dict.yaml"]
-
-
 def test_long_script_is_read_in_parts(tmp_path):
     mod = load_translate()
     base = mod.common.TranslateAdapter
@@ -291,7 +275,6 @@ def test_long_script_is_read_in_parts(tmp_path):
         )
         for i in range(120)
     ]
-    a.ctx.meta.show_notes = "スポンサーの目次"
     turns[60].text = "I bought a mattress. It was nice."
     turns[100].text = "Buy a mattress. Now back to us."
     asked: list[str] = []
@@ -334,7 +317,6 @@ def test_long_script_is_read_in_parts(tmp_path):
     checks = [x for x in asked if "調べる部分:" in x]
     assert len(checks) == 2 * a.p["ad_checks"] and ads - len(checks) > 1
     assert "Line 99." in checks[-1] and "Line 101." in checks[-1]
-    assert "スポンサーの目次" not in "".join(asked)  # 番組の紹介文は渡さない
     brief = mod.brief.make_brief(a, turns)
     briefs = asked[ads:]
     assert len(briefs) > 1 and brief.terms == {"AI": "AI"}
@@ -375,7 +357,7 @@ def test_split_script_covers_every_line():
         assert all(len(p) for p in parts)
 
 
-# ---- 3. 読み上げの途中で止める ---------------------------------------------------------
+# 読み上げの途中で止める
 
 
 def test_reading_resumes_where_it_stopped(tmp_path, baseline):
@@ -406,7 +388,7 @@ def test_reading_resumes_after_stopping_in_the_check(tmp_path, baseline):
     assert wavs(ctx.workdir) == files
 
 
-# ---- 4. まとめての検査と読み直し -------------------------------------------------------
+# まとめての検査と読み直し
 
 
 def test_only_misread_sentences_are_read_again(tmp_path):

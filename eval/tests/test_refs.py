@@ -91,6 +91,6 @@ def test_overlapped_speaker_still_gets_a_reference(tmp_path):
     assert ref.path and ref.text == "Line 1."
 
 
-def test_long_enough_speaker_is_chosen_as_before(tmp_path):
+def test_long_enough_speaker_uses_one_section(tmp_path):
     ref, _ = choose(tmp_path, [("S1", 1, 5), ("S1", 8, 9)])
     assert ref.text == "Line 0." and ref.duration < 4.5
