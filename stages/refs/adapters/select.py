@@ -6,6 +6,7 @@ import soundfile as sf
 from dub_core.schemas import Diar, Ref, Refs, Turns
 from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.pitch import pitch_track
+from dub_core.stagelib.voice import is_female
 
 
 def snr_db(x: np.ndarray, sr: int) -> float:
@@ -71,8 +72,16 @@ class AdapterImpl(Adapter):
             rel = f"refs/{spk}.wav"
             snr = snr_db(clip, sr)
             sf.write(ctx.path(rel), clip / max(np.abs(clip).max(), 1e-6) * 0.9, sr)
+            longest = sorted(mine, key=lambda t: t.start - t.end)[:10]
+            talk = [
+                audio[int(t.start * sr) : int(min(t.end, t.start + 12) * sr)]
+                for t in longest
+                if t.duration >= 1.5
+            ]
+            female = is_female(talk or [clip], sr)
             note = f"{where}, 発話と隙間の差 {snr:.0f}dB" + (", 落ち着いた区間" if calm else "")
-            refs.append(Ref(speaker=spk, path=rel, text=text, duration=len(clip) / sr, note=note))
+            ref = Ref(speaker=spk, path=rel, text=text, duration=len(clip) / sr, note=note)
+            refs.append(ref.model_copy(update={"female": female}))
             ctx.log(f"{spk}: {note}")
         Refs(refs=refs).save(ctx.path("refs.json"))
         ctx.result.metrics = {

@@ -18,7 +18,7 @@ from ._model import TtsModel
 
 VOICE_KEYS = {"preset", "ref", "text", "design", "style"}
 VOICES_DIR = Path(__file__).resolve().parent.parent / "voices"
-HIGH_SPEAKER, HIGH_PRESET = 158, 200  # これ以上の高さ(Hz)を、高い声とみなす
+FEMALE_PRESET = 200  # 同梱の声のうち、この高さ(Hz)以上は女性の声
 # 声の説明から作る手本に読ませる文
 DESIGN_TEXT = (
     "皆さん、こんにちは。今日は、最近気になったニュースについて、"
@@ -33,23 +33,23 @@ def load_presets() -> dict[str, dict]:
 
 def assign_presets(
     pitches: dict[str, float | None],
+    female: dict[str, bool | None],
     weight: dict[str, float],
     presets: dict[str, float],
     prefer: frozenset[str] = frozenset(),
     taken: dict[str, float] | None = None,
 ) -> dict[str, str]:
-    """よく話す人から順に、高さの近い、空いている声を選ぶ。低い声と高い声は分けて扱う。
+    """よく話す人から順に、高さの近い、空いている声を選ぶ。男性と女性の声は分けて扱う。
     prefer は優先する声、taken は使用中の声と話す量。空きが無ければ、最も話さない人の声を使い回す
     """
     out: dict[str, str] = {}
     used = dict.fromkeys(presets, 0.0) | (taken or {})
     for spk in sorted(pitches, key=lambda s: -weight.get(s, 0)):
-        p = pitches[spk]
-        same = [v for v in presets if p and (p >= HIGH_SPEAKER) == (presets[v] >= HIGH_PRESET)]
-        same = same or list(presets)
+        sex = female.get(spk)
+        same = [v for v in presets if sex in (None, presets[v] >= FEMALE_PRESET)] or list(presets)
         few = min(used[v] for v in same)
         free = [v for v in same if used[v] == few]
-        free = [v for v in free if v in prefer and p and few == 0] or free
+        free = [v for v in free if v in prefer and sex is not None and few == 0] or free
         out[spk] = min(free, key=lambda v: octaves(pitches[spk], presets[v]))
         used[out[spk]] += weight.get(spk, 0) + 1
     return out
@@ -137,7 +137,8 @@ def fill_presets(
         if name := v.get("preset"):
             taken[name] = taken.get(name, 0) + weight.get(spk, 0) + 1
     pitches = {spk: ref_pitch(tts.ctx, refs[spk]) for spk in rest}
-    for spk, name in assign_presets(pitches, weight, presets, prefer, taken).items():
+    female = {spk: refs[spk].female for spk in rest}
+    for spk, name in assign_presets(pitches, female, weight, presets, prefer, taken).items():
         voices[spk]["preset"] = name
         if names.get(spk):
             saved[names[spk]] = name
@@ -171,6 +172,7 @@ def standard_refs(
     bundled = load_presets()
     got = assign_presets(
         {k: ref_pitch(tts.ctx, r) for k, r in clones.items()},
+        {k: r.female for k, r in clones.items()},
         weight,
         {k: v["pitch"] for k, v in bundled.items()},
     )

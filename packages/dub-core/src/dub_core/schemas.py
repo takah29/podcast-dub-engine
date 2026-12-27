@@ -117,6 +117,7 @@ class Ref(Part):
     text: str = Field("", description="手本音声の英語の書き起こし")
     duration: float = 0.0
     origin: Literal["episode", "show_cache", "none"] = "episode"
+    female: bool | None = Field(None, description="女性の声か。測れなければ None")
     note: str = ""
 
 

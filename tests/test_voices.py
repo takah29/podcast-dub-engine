@@ -9,6 +9,7 @@ import pytest
 import soundfile as sf
 from dub_core.schemas import Ref
 from dub_core.stagelib.pitch import median_pitch, octaves
+from dub_core.stagelib.voice import is_female
 from tts_adapters import _reader
 from tts_adapters._common import TtsAdapter
 from tts_adapters._model import COMMON_DEFAULTS, Job
@@ -93,6 +94,13 @@ def test_bundled_voices_are_complete():
         assert octaves(median_pitch(x, sr), v["pitch"]) < 0.05
 
 
+def test_female_voice_is_told_from_male():
+    for name in ("male-1", "male-2", "female-1", "female-2"):
+        x, sr = sf.read(VOICES_DIR / f"{name}.flac", dtype="float32")
+        assert is_female([x], sr) == name.startswith("female"), name
+    assert is_female([np.zeros(48000, dtype=np.float32)], 48000) is None
+
+
 def test_bundled_voices_are_equally_loud():
     for name in load_presets():
         cmd = ["ffmpeg", "-hide_banner", "-nostats", "-i", str(VOICES_DIR / f"{name}.flac")]
@@ -104,12 +112,22 @@ def test_bundled_voices_are_equally_loud():
 
 def test_presets_go_to_main_speakers_first():
     presets = {"low": 120, "mid": 160, "high": 210}
-    got = assign_presets({"A": 125, "B": 122, "C": 210}, {"A": 10, "B": 90, "C": 50}, presets)
+    got = assign_presets(
+        {"A": 125, "B": 122, "C": 210},
+        {"A": False, "B": False, "C": True},
+        {"A": 10, "B": 90, "C": 50},
+        presets,
+    )
     assert got == {"B": "low", "C": "high", "A": "mid"}
-    assert assign_presets({"F": 175}, {}, {"man": 182, "woman": 235}) == {"F": "woman"}
+    pair = {"man": 182, "woman": 235}
+    assert assign_presets({"F": 145}, {"F": True}, {}, pair) == {"F": "woman"}
+    assert assign_presets({"M": 210}, {"M": False}, {}, pair) == {"M": "man"}
+    assert assign_presets({"X": 175}, {"X": None}, {}, pair) == {"X": "man"}
     women = {"man": 120, "host": 210, "guest": 240}
-    assert assign_presets({"F": 175}, {}, women, taken={"host": 90, "guest": 5}) == {"F": "guest"}
-    many = assign_presets(dict.fromkeys("ABCDE"), {}, presets)
+    assert assign_presets({"F": 175}, {"F": True}, {}, women, taken={"host": 90, "guest": 5}) == {
+        "F": "guest"
+    }
+    many = assign_presets(dict.fromkeys("ABCDE"), {}, {}, presets)
     assert sorted(list(many.values()).count(p) for p in presets) == [1, 2, 2]
 
 
@@ -135,7 +153,9 @@ def test_median_pitch_of_voice_like_sound(hz):
 def test_preferred_voice_goes_to_main_speaker():
     presets = {"low": 120, "near": 222, "liked": 235, "high": 286}
     pitches = {"host": 215, "guest": 218, "man": 118}
-    got = assign_presets(pitches, {"host": 9, "guest": 5, "man": 1}, presets, frozenset({"liked"}))
+    female = {"host": True, "guest": True, "man": False}
+    weight = {"host": 9, "guest": 5, "man": 1}
+    got = assign_presets(pitches, female, weight, presets, frozenset({"liked"}))
     assert got == {"host": "liked", "guest": "near", "man": "low"}
 
 
