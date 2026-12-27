@@ -1,5 +1,3 @@
-"""Irodori-TTS v5。日本語専用。手本の音声から声質を複製する。話し方の指示も付けられる。"""
-
 from pathlib import Path
 
 import numpy as np
@@ -18,17 +16,16 @@ class AdapterImpl(TtsAdapter):
     ja_refs: frozenset[str] = frozenset()  # 日本語の手本のパス
     DEFAULTS = {
         **COMMON_DEFAULTS,
-        # -MF を付けると、4段で作る蒸留版(約5倍速い。声の説明 design は使えない)
+        # -MF は4段の蒸留版。design は使えない
         "model": "Aratako/Irodori-TTS-v5-Small",
         "steps": None,  # None ならモデルの既定(40、-MF は 4)
         "chain": True,  # 同じ発話の前の文の音声に続けて読ませる
         "style": "",  # 話し方の説明(日本語か英語)
-        # 各文の先頭に付ける話し方の札(英語)。札の無い文は平板になりやすい。空なら付けない
+        # 各文の先頭に付ける話し方の札(英語)。空なら付けない
         "tag": "[relaxed, conversational]",
-        # 声を複製するとき、元の英語の音声から日本語の手本を作り、それを使う。英語の手本では、
-        # 語尾の伸びや英語の抑揚まで移るため。False なら英語の手本をそのまま使う
+        # 元の音声から日本語の手本を作って使う。False なら元の音声をそのまま使う
         "ja_ref": True,
-        # 日本語の手本で読むときの、話し方の説明(style の指定があれば、そちらを使う)
+        # 日本語の手本で読むときの、話し方の説明。style が優先
         "clone_style": "自然な日本語の話し方。標準語の抑揚で、語尾を伸ばさず、歯切れよく話す。",
     }
 

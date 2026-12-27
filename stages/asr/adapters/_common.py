@@ -1,5 +1,3 @@
-"""ASR adapter の共通部分: VAD の無音位置で区切って認識させる。"""
-
 from __future__ import annotations
 
 from abc import abstractmethod
@@ -14,19 +12,21 @@ from dub_core.stagelib.chunking import speech_chunks
 from dub_core.stagelib.official import apply_transcript, read_transcript
 
 SR = 16000
-MIN_MATCH = 0.6  # 公式文字起こしと認識結果がこれより合わなければ、別の回のものとみなして使わない
+MIN_MATCH = 0.6  # 公式文字起こしとの一致がこれより低ければ、使わない
 
 
 class ChunkedAsr(Adapter):
     max_chunk_sec = 28.0
 
+    # モデルを読み込み、モデル名を返す
     @abstractmethod
     def load(self, ctx: StageContext) -> str:
-        """モデルを読み込み、モデル名を返す。"""
+        pass
 
+    # 1区間を認識する。時刻は区間の先頭からの秒
     @abstractmethod
     def transcribe(self, audio: np.ndarray) -> list[Word]:
-        """1区間を認識する。時刻は区間の先頭からの秒。"""
+        pass
 
     def chunks(self, ctx: StageContext) -> Iterator[tuple[Span, np.ndarray]]:
         audio, _ = sf.read(ctx.path("audio_16k.wav"), dtype="float32")
@@ -59,8 +59,8 @@ class ChunkedAsr(Adapter):
         ctx.result.models = [name]
         ctx.result.metrics = {"words": sum(len(s.words) for s in segs), "source": source}
 
+    # 公式文字起こしがあれば、認識結果の時刻に当てはめる
     def _official(self, ctx: StageContext, segs: list[AsrSegment]) -> tuple[str, list[AsrSegment]]:
-        """公式文字起こしがあれば、認識結果の時刻に公式の本文を当てはめる。"""
         if not ctx.meta.transcript_path:
             return "asr", segs
         heard = [w for s in segs for w in s.words]

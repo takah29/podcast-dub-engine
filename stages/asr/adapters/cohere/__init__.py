@@ -1,5 +1,3 @@
-"""Cohere Transcribe 2(単語の時刻付き)。"""
-
 import numpy as np
 import torch
 from dub_core.schemas import Word

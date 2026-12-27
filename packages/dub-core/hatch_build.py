@@ -1,8 +1,4 @@
-"""stages/ と configs/default.yaml を dub_core/_bundle/ として同梱する build hook。
-
-- git checkout からの wheel ビルドではリポジトリ直下を読む
-- sdist には `_bundle/` として入れ、sdist からの wheel ビルドではそれを読む
-"""
+# stages/ と configs/default.yaml を dub_core/_bundle/ として同梱する
 
 from pathlib import Path
 
@@ -14,7 +10,7 @@ SKIP_DIRS = {".venv", "__pycache__", ".pytest_cache", ".ruff_cache"}
 
 class BundleHook(BuildHookInterface):
     def initialize(self, version, build_data):
-        if version == "editable":  # 開発時はリポジトリを直接参照する(paths.py)
+        if version == "editable":  # リポジトリを直接参照する
             return
         root = Path(self.root)
         in_sdist = root / "_bundle"

@@ -1,5 +1,3 @@
-"""単語への話者の割り当てと、発話(話者交代の単位)の組み立て。"""
-
 from __future__ import annotations
 
 import re
@@ -33,8 +31,8 @@ def normalize(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s'-]", " ", text.lower()).split())
 
 
+# 単語ごとに、重なりが最も長い話者を割り当てる。重ならなければ最も近い区間の話者
 def assign_speakers(words: list[Word], diar: list[DiarSegment]) -> list[Word]:
-    """単語ごとに、重なりが最も長い話者を割り当てる。重ならなければ最も近い区間の話者。"""
     segs = sorted(diar, key=lambda s: s.start)
     if not segs:
         return [w.model_copy(update={"speaker": "S0"}) for w in words]
@@ -54,13 +52,13 @@ def assign_speakers(words: list[Word], diar: list[DiarSegment]) -> list[Word]:
         if overlap:
             prev = out[-1].speaker if out else None
             spk = max(overlap, key=overlap.get)
-            # 声が重なっている所では、話し続けている人の言葉とみなす(割り込みは短い相づちが多い)
+            # 声が重なっている所では、話し続けている人の言葉とみなす
             if overlap.get(prev, 0) >= 0.5 * (w.end - w.start):
                 spk = prev
         else:
             mid = (w.start + w.end) / 2
             spk = min(segs, key=lambda s: max(s.start - mid, mid - s.end)).speaker
-        # 話者分離がほとんど拾えなかった "Huh." などの反応は、次に話し始める人のものとみなす
+        # 区間の外の反応は、次に話し始める人のものとみなす
         if (
             sum(overlap.values()) < 0.2 * (w.end - w.start)
             and w.text[-1:] in ".?!"
@@ -74,11 +72,10 @@ def assign_speakers(words: list[Word], diar: list[DiarSegment]) -> list[Word]:
     return out
 
 
+# 話者の境界のずれを、単語のつながり方から直す
 def _smooth(words: list[Word]) -> list[Word]:
-    """話者分離の境界のずれを、単語のつながり方から直す。"""
     ws = list(words)
     # 文の途中の数語だけ話者が変わり、前後と途切れずつながるなら、話し続けている人の言葉とみなす
-    # (相手の相づちが重なった所で起きやすい)。相づちの語や、文として終わっているものは残す
     i = 1
     while i < len(ws):
         j = i
@@ -135,7 +132,7 @@ def is_backchannel(t: Turn, p: TurnParams) -> bool:
     if normalize(t.text) in p.backchannels:
         return True
     short = len(t.words) <= p.max_backchannel_words and t.duration <= p.max_backchannel_sec
-    return short and t.text.rstrip()[-1:] != "?"  # 短い問い返しは会話の一部として残す
+    return short and t.text.rstrip()[-1:] != "?"  # 短い問い返しは残す
 
 
 def _split_long(t: Turn, max_sec: float) -> list[Turn]:
@@ -154,12 +151,8 @@ def _split_long(t: Turn, max_sec: float) -> list[Turn]:
     return out
 
 
+# 単語を発話にまとめる。ほかの話者の発言の途中に入った短い相づちには、backchannel の印を付ける
 def build_turns(words: list[Word], p: TurnParams | None = None) -> list[Turn]:
-    """話者付きの単語列を発話にまとめる。
-
-    ほかの話者の発言の途中に入った短い相づちには backchannel の印を付け、その前後が同じ
-    話者なら1つの発話につなげる。相づちは発話の直後に並べる(時刻は元のまま)。
-    """
     p = p or TurnParams()
     runs: list[Turn] = []
     for w in _smooth(words):
@@ -184,7 +177,7 @@ def build_turns(words: list[Word], p: TurnParams | None = None) -> list[Turn]:
             and runs[j].speaker == main[-1].speaker
             and runs[j].start - main[-1].end <= p.max_gap_sec
         )
-        # 相手が質問した直後の "Yeah." は答えなので、相づちにしない
+        # 質問の直後の "Yeah." は答えなので、相づちにしない
         if resumed and main[-1].text.rstrip()[-1:] != "?":
             back.setdefault(len(main) - 1, []).extend(
                 r.model_copy(update={"kind": "backchannel"}) for r in runs[i:j]
@@ -202,11 +195,8 @@ def build_turns(words: list[Word], p: TurnParams | None = None) -> list[Turn]:
     return [t.model_copy(update={"id": f"u{n:04d}"}) for n, t in enumerate(out, 1)]
 
 
+# 言い終えた文の後に残った1〜2語を片付ける。次の発話が小文字で始まれば移し、そうでなければ落とす
 def settle_fragments(turns: list[Turn], max_words: int = 2) -> None:
-    """言い終えた文の後に残った、1〜2語の言いかけを片付ける(「… something else. I,」の I)。
-
-    次の発話が小文字で始まるなら、その文の頭なので次へ移す。そうでなければ落とす。
-    """
     for k, t in enumerate(turns):
         m = re.search(r"^(.*[.?!]\"?)\s+([^.?!]+)$", t.text.strip(), re.DOTALL)
         if not m or len(m.group(2).split()) > max_words:
@@ -216,11 +206,8 @@ def settle_fragments(turns: list[Turn], max_words: int = 2) -> None:
             turns[k + 1].text = f"{m.group(2).strip()} {turns[k + 1].text}"
 
 
+# 文の最後の1〜2語だけが次の発話に分かれたものを、前の発話に戻す。空にした発話の id を返す
 def join_split_ends(turns: list[Turn], max_words: int = 2, max_gap: float = 1.0) -> set[str]:
-    """話者の判定の揺れで、文の最後の1〜2語だけが次の発話に分かれたものを、前の発話に戻す。
-
-    句読点なしで途切れた発話の直後に、ごく短い発話が続く場合だけを対象にする。空にした発話の id を返す。
-    """
     moved: set[str] = set()
     for a, b in pairwise(turns):
         if (
@@ -234,10 +221,10 @@ def join_split_ends(turns: list[Turn], max_words: int = 2, max_gap: float = 1.0)
     return moved
 
 
+# (開始, 終了, 話者) の範囲にある区間と単語の話者を付け替える
 def move_speakers(
     moved: list[tuple[float, float, str]], segs: list[DiarSegment], words: list[Word]
 ) -> tuple[list[DiarSegment], list[Word]]:
-    """(開始, 終了, 話者) の範囲にある区間と単語の話者を付け替える。"""
 
     def fix(items: list) -> list:
         out = []

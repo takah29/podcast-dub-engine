@@ -28,8 +28,8 @@ from dub_core.stagelib.turns import (
 )
 
 
+# [("A", "Hello there."), ("B", "Yeah.")] → 話者付きの単語列
 def words(script, dur=0.3, gap=0.05):
-    """[("A", "Hello there."), ("B", "Yeah.")] → 話者付きの単語列。"""
     t, out = 0.0, []
     for spk, text in script:
         for w in text.split():

@@ -1,5 +1,3 @@
-"""候補を同じ入力で1ステージずつ動かす共通部分。"""
-
 from __future__ import annotations
 
 import json
@@ -14,7 +12,6 @@ DATA, RUNS = ROOT / "data", ROOT / "runs"
 
 
 def episodes() -> list[Path]:
-    """評価に使う回(show notes と音声が揃っているもの)。"""
     from fetch_data import EPISODES
 
     return [DATA / show / date for show, date, _ in EPISODES]
@@ -28,16 +25,16 @@ def candidates(stage: str) -> dict[str, dict]:
     return yaml.safe_load((ROOT / "candidates" / f"{stage}.yaml").read_text("utf-8"))
 
 
+# 上流の出力を、symlink で候補の作業ディレクトリへ渡す
 def link(src: Path, dst: Path) -> None:
-    """上流の出力を、コピーせずに候補の作業ディレクトリへ渡す。"""
     dst.parent.mkdir(parents=True, exist_ok=True)
     if not dst.exists() or not dst.samefile(src):
         dst.unlink(missing_ok=True)
         os.link(src, dst)
 
 
+# `dub stage` を実行し、manifest の記録を返す。失敗したら None
 def stage(name: str, ep: Path, work: Path, conf: dict | None = None) -> dict | None:
-    """`dub stage` を実行し、manifest の記録を返す。失敗したら None。"""
     work.mkdir(parents=True, exist_ok=True)
     cmd = ["uv", "run", "--no-sync", "--project", str(ROOT.parent), "dub", "stage", name]
     cmd += ["--audio", str(ep / "audio.mp3"), "--workdir", str(work), "--wait"]
@@ -55,7 +52,6 @@ def stage(name: str, ep: Path, work: Path, conf: dict | None = None) -> dict | N
 
 
 def prepared(ep: Path) -> Path:
-    """全候補が共有する prepare の出力。"""
     work = RUNS / "prepare" / ep_name(ep)
     stage("prepare", ep, work)
     return work

@@ -1,5 +1,3 @@
-"""声の特徴ベクトルによる、話者の割り当ての見直し。"""
-
 from __future__ import annotations
 
 import numpy as np
@@ -12,8 +10,8 @@ def _unit(v: np.ndarray) -> np.ndarray | None:
     return v / n if n > 1e-6 else None
 
 
+# 近い声を順にまとめ、近さの平均が similar を下回ったら止める。まとまりの番号を返す
 def voice_groups(vectors: np.ndarray, similar: float) -> list[int]:
-    """声の近いものどうしを順にまとめ、近さの平均が similar を下回ったら止める。まとまりの番号を返す。"""
     sim = vectors @ vectors.T
     np.fill_diagonal(sim, -np.inf)
     label, size = np.arange(len(vectors)), np.ones(len(vectors))
@@ -28,6 +26,11 @@ def voice_groups(vectors: np.ndarray, similar: float) -> list[int]:
     return label.tolist()
 
 
+# 発話ごとの話者を、声の近さで見直す。
+# - 1人の中に、近さが group を下回り、group_sec 以上話すまとまりがあれば、別の話者に分ける
+# - 別の話者の声に近い発話を、差の大きいものから1つずつ移す
+# - split_sec 以上の発話が、どの話者とも split より離れていれば、新しい話者にする
+# - 近さが merge 以上の話者は、1人にまとめる
 def recheck_speakers(
     speakers: list[str],
     vectors: list[np.ndarray | None],
@@ -41,16 +44,6 @@ def recheck_speakers(
     group: float = 0.40,
     group_sec: float = 20.0,
 ) -> list[str]:
-    """発話ごとの話者を返す。
-
-    自分の話者のほかの発話より、別の話者の声に近い発話を、差の大きいものから1つずつ移す
-    (移すたびに話者の平均を計算し直す)。声がほとんど同じ話者どうしは1人にまとめる。
-
-    話者分離が扱える人数には上限があり、投稿者の声などが多い回では、別人が1人にまとめられる。
-    1人の中に、声の近さが `group` を下回るまとまりが2つ以上あり、それぞれ `group_sec` 以上話していれば、
-    別の話者に分ける。どちらもたくさん話すと、話者の平均が中間の声になり、発話ごとの比較では気づけない。
-    また、`split_sec` 以上の発話が、どの話者とも `split` より離れていれば、新しい話者として分ける。
-    """
     spk = list(speakers)
     ok = [i for i, v in enumerate(vectors) if v is not None and seconds[i] >= min_sec]
     weight = [min(s, MAX_WEIGHT) for s in seconds]
@@ -110,7 +103,7 @@ def recheck_speakers(
                 n = home[i]
             elif i in ok:
                 n = int(np.argmax([vectors[i] @ c for c in centers]))
-            else:  # 短くて声を比べられない発話は、時間の近い発話に合わせる
+            else:  # 短くて比べられない発話は、時間の近い発話に合わせる
                 n = home[min(home, key=lambda j: abs(j - i))]
             spk[i] = names[n]
 

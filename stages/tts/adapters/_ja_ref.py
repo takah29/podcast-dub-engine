@@ -1,9 +1,5 @@
-"""英語の話者の声で日本語を読ませ、声を複製するときの手本にする。
-
-手本の話し方まで真似るモデルは、英語の手本を渡すと、語尾の伸びや英語の抑揚まで引き継ぐ。
-手本の話し方が移りにくい VoxCPM2 で日本語の手本を作り、それを渡す。
-VoxCPM2 は別の環境にあるので、`japanese_refs` が、このファイルの AdapterImpl をその環境で動かす。
-"""
+# 英語の話者の声で日本語を読ませ、声の手本にする。
+# `japanese_refs` が、このファイルの AdapterImpl を VoxCPM2 の環境で動かす
 
 import hashlib
 import io
@@ -21,21 +17,18 @@ from ._common import Job, spawn, too_long, trim_silence
 from ._gpu import with_memory
 
 MAKER = "voxcpm2"
-# 話の内容によらない、会話らしい文。合わせて 20 秒ほどになる
+# 手本に読ませる文
 TEXTS = [
     "へえ、そうなんですか。いや、それは知らなかったですね。でも、言われてみると、確かにそうかもしれません。",
     "この前も、ちょうど友達と、そんな話をしていたんですよ。結局、答えは出なかったんですけどね。",
     "もちろん、いろいろな考え方がありますから、一つずつ、順番に見ていくのがいいと思います。",
 ]
 GAP = 0.3  # 文と文の間(秒)
-PITCH_LIMIT = 0.3  # 元の声との高さの隔たり(オクターブ)。これを超えたら、声が崩れたとみなす
+PITCH_LIMIT = 0.3  # 元の声との高さの隔たり(オクターブ)の上限
 
 
+# 手本としての悪さと、その理由
 def fault(text: str, x: np.ndarray, sr: int, pitch: float | None) -> tuple[float, str]:
-    """手本としての悪さと、その理由。手本が崩れると、その人の文すべてに響く。
-
-    読みの違いは見ない。声と話し方の手本なので、台本と少し違っていてもかまわない。
-    """
     drift = octaves(median_pitch(x, sr), pitch)
     score, why = 0.0, []
     if too_long(text, len(x) / sr):
@@ -46,8 +39,8 @@ def fault(text: str, x: np.ndarray, sr: int, pitch: float | None) -> tuple[float
     return score, "、".join(why)
 
 
+# 話者ごとの日本語の手本
 def japanese_refs(ctx: StageContext, refs: dict[str, Ref]) -> dict[str, Ref]:
-    """話者ごとの日本語の手本。"""
     own = Path(__file__).read_bytes()
     dst = {
         k: f"refs_ja/{k}_{hashlib.sha256(own + ctx.path(r.path).read_bytes()).hexdigest()[:12]}.wav"
@@ -64,9 +57,8 @@ def japanese_refs(ctx: StageContext, refs: dict[str, Ref]) -> dict[str, Ref]:
     }
 
 
+# VoxCPM2 の環境で動き、手本を作る
 class AdapterImpl(Adapter):
-    """VoxCPM2 の環境で動き、手本を作る。"""
-
     DEFAULTS = {"jobs": []}
 
     def run(self, ctx: StageContext) -> None:
@@ -86,8 +78,8 @@ class AdapterImpl(Adapter):
             ctx.path(j["dst"]).parent.mkdir(exist_ok=True)
             write_atomic(ctx.path(j["dst"]), buf.getvalue())
 
+    # 1文を読む。声が崩れていれば読み直し、一番良いものを使う
     def _read(self, job: Job, pitch: float | None) -> tuple[np.ndarray, int]:
-        """1文を読む。声が崩れていれば読み直し、一番良いものを使う。"""
         tts, best = self.tts, None
         for n in range(tts.p["max_retries"] + 1):
             x, sr = with_memory(tts.synthesize, job, tts.ctx.path(job.ref.path), tts.p["seed"] + n)

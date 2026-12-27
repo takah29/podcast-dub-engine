@@ -1,5 +1,3 @@
-"""つなぎ目の処理の検査。assemble の環境と同じ numpy / soundfile / soxr で動く。"""
-
 import importlib.util
 from pathlib import Path
 

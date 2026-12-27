@@ -1,9 +1,5 @@
-"""PLaMo 翻訳モデル(翻訳専用)で訳す。
-
-広告の検出、話者・用語の下調べ、要点と目次は、指示に従える LLM(repo / file)が受け持つ。
-`polish: true` なら、PLaMo の訳を下訳にして、その LLM が話し言葉に整える。
-VRAM に同時には載らないので、2つのモデルを順番に動かす。
-"""
+# PLaMo で訳す。広告、下調べ、要点と目次は、指示に従える LLM(repo / file)が受け持つ。
+# `polish: true` なら、その LLM が PLaMo の訳を話し言葉に整える。2つのモデルは順番に動かす
 
 import json
 import re
@@ -22,10 +18,10 @@ def _tag(name: str, body: str = "", **attrs: str) -> str:
     return f"<|plamo:tag|>{name}{keys}<|plamo:msg|>{body}"
 
 
+# PFML3 形式。順番は dataset, context, 訳済みの対, glossary, input, output
 def build_prompt(
     text: str, history: list[tuple[str, str]], context: str, glossary: dict[str, str], form: str
 ) -> str:
-    """PFML3 形式。順番は dataset, context, 訳済みの対, glossary, input, output と決まっている。"""
     out = _tag("dataset", "translation")
     if context:
         out += _tag("context", context)
@@ -38,13 +34,13 @@ def build_prompt(
     return out + _tag("input", text, lang="en") + _tag("output", lang="ja", **attrs)
 
 
+# 姓名の表記から、名と姓だけの表記を作る
 def name_parts(names: dict[str, str]) -> dict[str, str]:
-    """「Orlun Teskra → オルーン・テスクラ」から、名と姓だけの表記も作る。"""
     out: dict[str, str] = {}
     for en, ja in names.items():
         words, kana = en.split(), ja.split("・")
         if len(words) == len(kana) > 1:
-            out = dict(zip(words, kana, strict=True)) | out  # 同じ名の人がいれば、先の人に合わせる
+            out = dict(zip(words, kana, strict=True)) | out  # 先の人を優先する
     return out
 
 
@@ -92,20 +88,17 @@ class AdapterImpl(LlamaCpp):
             for k, v in drafts.items()
         }
 
+    # 人名のカタカナ。名前だけを訳させ、同じ綴りなら同じ表記にする
     def _katakana(self, url) -> dict[str, str]:
-        """人名のカタカナ。名前だけを訳させるので、同じ綴りなら、どの回でも同じ表記になる。
-
-        下調べの LLM は、同じ名前でも回によって違う表記にする。文の中で訳させても、文によって変わる。
-        """
         names = dict.fromkeys([*self.english.values(), *self.persons])
         got = {
             en: self._complete(url, build_prompt(en, [], "", {}, self.p["form"]))
             for en in names
             if " " in en
         }
-        # 英字のまま、または漢字で返ったときは、下調べの表記を使う
+        # カタカナで返らなければ、下調べの表記を使う
         got = {en: ja for en, ja in got.items() if re.fullmatch(r"[ァ-ヶー]+(?:・[ァ-ヶー]+)*", ja)}
-        # 1語だけでは誰のことか分からず、外しやすい(Halsen → ハルセン)。姓名の表記から取る
+        # 1語だけの名前は、姓名の表記から取る
         parts = name_parts(got)
         got |= {en: parts[en] for en in names if en in parts}
         self.ctx.log("人名の表記: " + "、".join(f"{en} → {ja}" for en, ja in got.items()))

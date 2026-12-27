@@ -1,7 +1,4 @@
-"""番組名や紹介文などの短い文章を PLaMo で訳す(`dub translate-text`)。
-
-会話の訳とは違い、広告の検出や LLM での仕上げは行わない。
-"""
+# 番組名や紹介文を PLaMo で訳す(`dub translate-text`)
 
 import re
 
@@ -16,8 +13,8 @@ _WORD = re.compile(r"[A-Za-z]{2}")
 _URL = re.compile(r"(https?://|www\.)\S+|\S+@\S+")
 
 
+# URL や記号だけの行は訳さない
 def needs_translation(line: str) -> bool:
-    """URL や記号だけの行は、そのまま残す。"""
     return bool(_WORD.search(_URL.sub("", line)))
 
 
@@ -30,7 +27,7 @@ class AdapterImpl(Plamo):
         self.ctx = ctx
         p = self.p
         doc = Texts.load(ctx.source)
-        seen: dict[tuple[str, str], str] = {}  # どの回にも付く決まり文句は、一度だけ訳す
+        seen: dict[tuple[str, str], str] = {}  # 同じ文章は、一度だけ訳す
         server = LlamaServer(ctx, p["plamo_repo"], p["plamo_file"], p["plamo_ctx"], p["plamo_args"])
         try:
             for n, item in enumerate(doc.items, 1):
@@ -42,7 +39,7 @@ class AdapterImpl(Plamo):
                     )
                     for text in item.texts
                 ]
-                # 途中で止められても、訳し終えた分を使えるように
+                # 1件ごとに書き出す
                 Texts(items=doc.items[:n]).save(ctx.path("texts.json"))
                 ctx.log(f"{n}/{len(doc.items)} 件")
         finally:

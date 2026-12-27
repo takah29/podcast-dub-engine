@@ -1,5 +1,3 @@
-"""固有名詞などの、認識誤りの修正。"""
-
 from __future__ import annotations
 
 import re
@@ -10,8 +8,8 @@ _NUMBER = set(
     "fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty "
     "ninety hundred thousand million billion trillion half first second third".split()
 )
-_SAME_NAME = 0.75  # 辞書の名前と、綴りがこれ以上似ている名前は、同じ人の聞き間違いとみなす
-_HEARD_NAME = 0.5  # LLM が聞き間違いだと挙げたものは、もう少し離れていても認める
+_SAME_NAME = 0.75  # names の名前と同じとみなす、綴りの近さ
+_HEARD_NAME = 0.5  # heard の名前と同じとみなす、綴りの近さ
 
 
 def _key(words: list[str]) -> str:
@@ -27,11 +25,8 @@ def _similar(a: str, b: str) -> float:
     return SequenceMatcher(a=_key([a]), b=_key([b]), autojunk=False).ratio()
 
 
+# 聞き間違えた綴り → 正しい綴り。names は正しい綴り、heard は「台本での綴り → 正しい綴り」
 def name_fixes(text: str, names: list[str], heard: dict[str, str]) -> dict[str, str]:
-    """聞き間違えた名前の綴り → 正しい綴り。
-
-    names: 正しい綴り(用語の指定など)、heard: LLM が挙げた「台本での綴り → 正しい綴り」。
-    """
     heard = {re.sub(r"['’]s$", "", was): now for was, now in heard.items()}
     out = {
         was: now
@@ -42,11 +37,10 @@ def name_fixes(text: str, names: list[str], heard: dict[str, str]) -> dict[str, 
         and not _numbers(was.split())
         and _similar(was, now) >= _HEARD_NAME
     }
-    # 人名や作品名のような、大文字で始まる2〜3語の並びを、辞書の名前と比べる
+    # 大文字で始まる2〜3語の並びを、names と比べる
     known = {_key([n]) for n in names}
     full = [n for n in names if re.fullmatch(r"[A-Z][\w'’-]+(?: [A-Z][\w'’-]+){1,2}", n)]
     for n in (2, 3):
-        # 1語ずつずらして、重なりも含めてすべての並びを見る
         for m in re.finditer(rf"(?=\b((?:[A-Z][\w'’-]+ ){{{n - 1}}}[A-Z][\w'’-]+)\b)", text):
             was = re.sub(r"['’]s$", "", m.group(1))
             if was in out or _key([was]) in known:

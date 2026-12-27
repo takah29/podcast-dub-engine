@@ -1,8 +1,4 @@
-"""ローカル LLM を llama.cpp で動かす。サーバーの起動と停止もこの adapter が行う。
-
-llama.cpp は公式のビルド済みバイナリ(版とハッシュを固定)を初回に取得する。
-VRAM に載りきらない MoE モデルは、一部の層を自動で CPU に置く。
-"""
+# ローカル LLM を llama.cpp で動かす。VRAM に載りきらない層は CPU に置く
 
 import hashlib
 import os
@@ -26,8 +22,8 @@ ASSETS = {
 }
 
 
+# llama-server の場所を返す。無ければ取得して展開する
 def install(log) -> Path:
-    """llama-server の場所を返す。無ければ取得して展開する。"""
     root = data_home() / "llama.cpp" / BUILD
     if not (root / ".ready").exists():
         root.mkdir(parents=True, exist_ok=True)
@@ -48,8 +44,6 @@ def install(log) -> Path:
 
 
 class LlamaServer:
-    """llama-server を1つ起動して、使い終わったら止める。"""
-
     def __init__(
         self, ctx: StageContext, repo: str, file: str, ctx_size: int, extra=(), parallel: int = 1
     ) -> None:
@@ -100,7 +94,7 @@ class AdapterImpl(OpenAICompat):
         "file": "",
         "ctx_size": 49152,
         "extra_args": [],
-        "parallel": 6,  # 見直しと審査を同時に流す数。文脈の長さは全体で ctx_size を分け合う
+        "parallel": 6,  # 同時に流す数。ctx_size を分け合う
     }
     server: LlamaServer | None = None
 

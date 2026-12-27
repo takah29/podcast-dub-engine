@@ -1,5 +1,3 @@
-"""公式文字起こし(ブラウザで保存した本文)を、評価用の正解(話者と発言の列)にする。"""
-
 from __future__ import annotations
 
 import re
@@ -28,8 +26,8 @@ def _clean(text: str) -> str:
     return " ".join(_STAGE.sub(" ", text).split())
 
 
+# `SMITH: …` の形。初出のフルネームを、以降の姓にそろえる
 def parse_npr(text: str) -> list[Line]:
-    """`SMITH: …` の形。初出だけフルネームなので、以降の姓に揃える。"""
     out: list[Line] = []
     for raw in text.splitlines():
         line = raw.strip()
@@ -45,8 +43,8 @@ def parse_npr(text: str) -> list[Line]:
     return [x for x in out if x.text]
 
 
+# `TRANSCRIPT` の後に、話者名だけの行と発言の行が続く形
 def parse_bbc(text: str) -> list[Line]:
-    """`TRANSCRIPT` の後に、話者名だけの行と発言の行が続く形。"""
     lines = text.split("\nTRANSCRIPT\n", 1)[-1].splitlines()
     lines = [x.strip() for x in lines if x.strip() and not x.startswith("Note:")]
     out: list[Line] = []
@@ -83,12 +81,8 @@ def load_reference(episode: Path) -> list[Line] | None:
     return parse_bbc(text) if "\nTRANSCRIPT\n" in text else parse_npr(text)
 
 
+# 認識結果の各発話に、公式文字起こしの対応する部分を割り当てる
 def spans_for_turns(turns: list[str], reference: str) -> list[str]:
-    """認識結果の各発話に対応する、公式文字起こしの部分を返す。
-
-    訳は、認識結果ではなく実際に話された内容を基準に採点する。そうすれば、認識の誤りを
-    訳で取り戻せたかどうかが点数に出る。公式の本文は、漏れも重なりもなく発話に割り当てる。
-    """
 
     def norm(w: str) -> str:
         return re.sub(r"[^a-z0-9]", "", w.lower())

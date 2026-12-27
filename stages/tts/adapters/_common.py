@@ -1,5 +1,3 @@
-"""TTS adapter の共通部分: 文ごとの読み上げ、まとめての検査、読み直し、途中からの再開。"""
-
 from __future__ import annotations
 
 import hashlib
@@ -32,32 +30,30 @@ COMMON_DEFAULTS = {
     "max_chars": 80,
     "min_chars": 12,
     "cer_threshold": 0.15,
-    "cer_target": 0.05,  # これ以下なら、作り直しても良くならないとみなす
-    "max_retries": 2,  # 作り直しの上限。4 回目以降で良くなる文は、ほとんど無かった
+    "cer_target": 0.05,  # これ以下なら、作り直さない
+    "max_retries": 2,  # 作り直しの上限
     "judge": "CohereLabs/cohere-transcribe-2.0",  # 読み上げの検査に使う ASR
     "seed": 0,
-    # 話者の名前か記号(S1 など)→ 声の指定。書いていない話者は、元の音声から選んだ手本を使う。
+    # 話者の名前か記号(S1 など)→ 声の指定
     #   preset: 同梱の声の名前(stages/tts/voices/)
     #   ref: 手本にする音声ファイル(5〜20 秒)、text: その書き起こし
-    #   design: 声の説明、style: 話し方の指示(preset / ref / design と併用できる)
+    #   design: 声の説明、style: 話し方の指示(ほかと併用できる)
     "voices": {},
-    # 指定のない話者の声。preset = 同梱の声から、元の声と高さの近いものを割り当てる。
-    # clone = 元の話者の声を複製する。本人の音声がまったく無い話者だけ、同梱の声で代える
+    # 指定のない話者の声。preset = 同梱の声、clone = 元の話者の声の複製
     "default_voice": "clone",
 }
 VOICE_KEYS = {"preset", "ref", "text", "design", "style"}
-# 音声そのものは変えない設定。文ごとの使い回しの判定には含めない
+# 音声を変えない設定。使い回しの鍵に含めない
 NOT_IN_KEY = {
     "voices",
     "default_voice",
     "chain",
 }
-# 最後の 20 ミリ秒が、文全体の大きさ + これ(dB)より大きければ、途切れとみなす。
-# 弱い途切れは聞いても気づかれず、読み直すと話し方が変わって悪くなることがあった
+# 最後の 20 ミリ秒が、文全体の大きさ + これ(dB)より大きければ、途切れとみなす
 CUT_LEVEL = -8.0
-CUT_RETRIES = 2  # 途切れた文を読み直す回数。43 文のうち 40 文が2回までに直った
+CUT_RETRIES = 2  # 途切れた文を読み直す回数
 VOICES_DIR = Path(__file__).resolve().parent.parent / "voices"
-HIGH_SPEAKER, HIGH_PRESET = 158, 200  # これ以上の高さ(Hz)を、高い声の話者 / 高い声の手本とみなす
+HIGH_SPEAKER, HIGH_PRESET = 158, 200  # これ以上の高さ(Hz)を、高い声とみなす
 
 
 # 声の説明から作る手本に読ませる文
@@ -77,8 +73,8 @@ class Job:
     prev: int | None = None  # 続きとして読ませる、同じ発話の前の文の番号
 
 
+# 前後の無音を落とす
 def trim_silence(x: np.ndarray, sr: int, pad: float = 0.03) -> np.ndarray:
-    """前後の無音を落とす。間の長さは assemble が決めるため。"""
     n = int(sr * 0.01)
     if len(x) < n * 3:
         return x
@@ -90,27 +86,20 @@ def trim_silence(x: np.ndarray, sr: int, pad: float = 0.03) -> np.ndarray:
     return x[max(0, on[0] * n - p) : min(len(x), (on[-1] + 1) * n + p)]
 
 
+# 最後の 20 ミリ秒の大きさ。文全体との差(dB)
 def end_level(x: np.ndarray, sr: int) -> float:
-    """最後の 20 ミリ秒の大きさ。文全体との差(dB)。
-
-    文末まで読めた音声は、trim_silence が残した無音で終わる。声の途中や、言い終えたあとの
-    息の途中で終わると、大きいまま終わる。書き取りでは見つからない。
-    """
     tail = x[-max(int(sr * 0.02), 1) :]
     rms = [float(np.sqrt((v**2).mean())) if len(v) else 0.0 for v in (tail, x)]
     return 20 * float(np.log10(max(rms[0], 1e-6) / max(rms[1], 1e-6)))
 
 
+# 1文の音声の長さの上限
 def max_seconds(text: str) -> float:
-    """1文の音声の長さの上限。終わりの合図を出さずに生成し続けるモデルを止める。
-
-    自然な日本語は1秒に 4 字以上なので、2.5 字まで遅くても収まるようにする。
-    """
     return 4.0 + len(text) / 2.5
 
 
+# このステージの adapter を、別の環境のプロセスで動かす
 def spawn(ctx: StageContext, env: StageEnv, adapter: str, params: dict) -> StageResult:
-    """このステージの adapter を、別の環境のプロセスで動かす。終われば GPU のメモリは空く。"""
     req = ctx.req.model_copy(update={"adapter": adapter, "params": params})
     boot = Path(dub_core.__file__).with_name("_stage_boot.py")
     with tempfile.TemporaryDirectory(prefix="dub-") as tmp:
@@ -121,18 +110,20 @@ def spawn(ctx: StageContext, env: StageEnv, adapter: str, params: dict) -> Stage
         return StageResult.load(f"{tmp}/result.json")
 
 
+# 読み上げた音声を、asr の環境とモデルで書き取る
 def hear(ctx: StageContext, model: str, paths: list[str]) -> list[str]:
-    """読み上げた音声を、英語の聞き取り(asr)と同じ環境とモデルで書き取る。"""
     env = resolve_env("asr", "cohere")
     return spawn(ctx, env, "_hear", {"model": model, "paths": paths}).metrics["heard"]
 
 
+# 同梱の声。(読んでいる文, 名前 → 高さなど)
 def load_presets() -> tuple[str, dict[str, dict]]:
-    """同梱の声。(読んでいる文, 名前 → 高さなど)"""
     d = yaml.safe_load((VOICES_DIR / "voices.yaml").read_text("utf-8"))
     return d["text"], d["voices"]
 
 
+# よく話す人から順に、高さの近い、空いている声を選ぶ。低い声と高い声は分けて扱う。
+# prefer は優先する声、taken は使用中の声と話す量。空きが無ければ、最も話さない人の声を使い回す
 def assign_presets(
     pitches: dict[str, float | None],
     weight: dict[str, float],
@@ -140,13 +131,6 @@ def assign_presets(
     prefer: frozenset[str] = frozenset(),
     taken: dict[str, float] | None = None,
 ) -> dict[str, str]:
-    """話者に同梱の声を割り当てる。よく話す人から順に、高さの近い、まだ使っていない声を選ぶ。
-
-    低い声(男性に多い)と高い声(女性に多い)は分けて扱う。高さの近さだけで選ぶと、
-    境目のあたりの女性に男性の声が当たる。prefer の声は、空いていれば高さによらず先に使う。
-    taken は、ほかの話者がすでに使っている声と、その話す量。高い声(低い声)が空いていなければ、
-    高さの違う声は当てずに、最も話さない人の声を使い回す。
-    """
     out: dict[str, str] = {}
     used = dict.fromkeys(presets, 0.0) | (taken or {})
     for spk in sorted(pitches, key=lambda s: -weight.get(s, 0)):
@@ -172,26 +156,28 @@ class TtsAdapter(Adapter):
 
         snapshot_download(self.p["judge"])
 
+    # モデルを読み込み、モデル名を返す
     @abstractmethod
     def load(self, ctx: StageContext) -> str:
-        """モデルを読み込み、モデル名を返す。"""
+        pass
 
+    # 1文を読み上げる。prev は続きとして読ませる前の文(音声, 文)。(モノラル波形, サンプルレート)
     @abstractmethod
     def synthesize(
         self, job: Job, ref_wav: Path, seed: int, prev: tuple[str, str] | None = None
     ) -> tuple[np.ndarray, int]:
-        """1文を読み上げる。prev は続きとして読ませる前の文(音声, 文)。(モノラル波形, サンプルレート)"""
+        pass
 
+    # 声の説明から手本の音声を作る
     def design(self, description: str) -> tuple[np.ndarray, int]:
-        """声の説明から手本の音声を作る。対応するモデルだけが実装する。"""
         raise ValueError(f"{type(self).__module__} は、声の説明 (design) に対応していません")
 
+    # 声を複製する話者の手本を、モデルに合うものに替える。モデルを読み込む前に呼ばれる
     def clone_refs(self, refs: dict[str, Ref]) -> dict[str, Ref]:
-        """声を複製する話者の手本を、モデルに合うものに替える。モデルを読み込む前に呼ばれる。"""
         return refs
 
+    # 設定の声の指定を、話者の記号ごとにまとめる
     def _voices(self, speakers: list[str], names: dict[str, str]) -> dict[str, dict]:
-        """設定の声の指定を、話者の記号ごとにまとめる。"""
         out, used = {}, set()
         for spk in speakers:
             for k in (spk, names.get(spk, "")):
@@ -215,8 +201,8 @@ class TtsAdapter(Adapter):
                 )
         return out
 
+    # 指定された声の手本を番組のフォルダに置く
     def _voice_ref(self, spk: str, v: dict) -> Ref:
-        """指定された声の手本を番組のフォルダに置く。同じ指定なら、次の回も同じ声になる。"""
         if v.get("preset"):
             src = VOICES_DIR / f"{v['preset']}.flac"
             return Ref(
@@ -243,18 +229,18 @@ class TtsAdapter(Adapter):
                 x = trim_silence(x, sr)
             buf = io.BytesIO()
             sf.write(buf, x / max(float(np.abs(x).max()), 1e-6) * 0.9, sr, format="WAV")
-            write_atomic(dst, buf.getvalue())  # 途中で止まった音声を、次の回から使わない
+            write_atomic(dst, buf.getvalue())
         return Ref(speaker=spk, path=str(dst), text=text, duration=sf.info(dst).duration)
 
+    # 声の指定がない話者に、同梱の声を割り当てる。名前の分かる話者の声は覚えておく
     def _fill_presets(self, voices: dict, refs: dict[str, Ref], names: dict, weight: dict) -> None:
-        """声の指定がない話者に、同梱の声を割り当てる。名前の分かる話者は、次の回も同じ声にする。"""
         bundled = load_presets()[1]
         presets = {k: v["pitch"] for k, v in bundled.items()}
         prefer = frozenset(k for k, v in bundled.items() if v.get("prefer"))
         path = self.ctx.show_dir / "voices.yaml"
         saved = (yaml.safe_load(path.read_text("utf-8")) if path.exists() else None) or {}
         rest = []
-        # 覚えている声が2人で重なったら、先に覚えた人(たいてい司会)を残し、もう1人は選び直す
+        # 声が2人で重なったら、先に覚えた人を残す
         order = {name: i for i, name in enumerate(saved)}
         given = {v.get("preset") for v in voices.values()}
         for spk in sorted(refs, key=lambda s: order.get(names.get(s), len(order))):
@@ -289,8 +275,8 @@ class TtsAdapter(Adapter):
         x, sr = sf.read(self.ctx.path(ref.path), dtype="float32", always_2d=True)
         return median_pitch(x.mean(1), sr)
 
+    # 手本がまったく無いときに使う、高さの近い同梱の声
     def _standard(self, refs: dict[str, Ref], voices: dict, weight: dict) -> dict[str, Ref]:
-        """声を複製する話者ごとの、手本がまったく無いときに使う標準音声(高さの近い、同梱の声)。"""
         clones = {
             k: r
             for k, r in refs.items()
@@ -352,7 +338,7 @@ class TtsAdapter(Adapter):
             if n and jobs[n - 1].utt_id != job.utt_id:
                 first = n
             if self.p.get("chain") and n > first:
-                # 前の文の音声に続けて読ませ、勢いや声の張りを引き継ぐ
+                # 前の文の音声に続けて読ませる
                 job.prev = first if self.p["chain"] == "first" else n - 1
         out = self.read(jobs, rels)
         Qc(model=name, judge=self.p["judge"], threshold=self.p["cer_threshold"], segments=out).save(
@@ -371,24 +357,24 @@ class TtsAdapter(Adapter):
             "duration": round(sum(s.duration for s in out), 1),
         }
 
+    # 文ごとの記録(鍵と結果)
     def _load_cache(self) -> dict:
-        """文ごとの記録(鍵と結果)。記録のある文は、wav がその結果と一致している。"""
         path = self.ctx.path("tts", "_cache.json")
         if not path.exists():
             return {}
         try:
             return json.loads(path.read_text("utf-8"))
-        except ValueError:  # 書き込みを一時ファイル経由にする前に壊れたもの
+        except ValueError:  # 壊れた記録
             self.ctx.log("文ごとの記録が壊れているので、すべての文を作り直します")
             return {}
 
     def _save_cache(self, cache: dict) -> None:
         write_atomic(self.ctx.path("tts", "_cache.json"), json.dumps(cache, ensure_ascii=False))
 
+    # 文ごとの使い回しの鍵。続けて読む前の文の鍵も含む
     def _keys(self, jobs: list[Job]) -> list[str]:
-        """文ごとの使い回しの鍵。前の文の鍵も含むので、前の文が変われば続きの文も読み直す。"""
         p = {k: v for k, v in self.p.items() if k not in NOT_IN_KEY}
-        # 記録の項目が変わったら、前の版の記録は使わない
+        # 記録の形が違うものは使わない
         fields = sorted(TtsSegment.model_fields) + sorted(TtsTry.model_fields)
         out: list[str] = []
         for job in jobs:
@@ -400,16 +386,12 @@ class TtsAdapter(Adapter):
             out.append(hashlib.sha256(raw.encode() + ref).hexdigest())
         return out
 
+    # 全文を読んでから、まとめて聞き取って検査し、読み違えた文だけを読み直す。
+    # 不合格のままでも、いちばん良かったものを使う
     def read(self, jobs: list[Job], rels: list[str]) -> list[TtsSegment]:
-        """全文を読んでから、まとめて聞き取って検査し、読み違えた文だけを読み直す。
-
-        読み上げと聞き取りのモデルを、同時に GPU に載せないため。モデルは読み込んだ状態で呼ぶ。
-        不合格のままでも、いちばん良かったものを使う。同梱の声で読み直すと、急に別人の声になり、
-        多少の読み違いより気になるため。
-        """
         self.ctx.path("tts").mkdir(exist_ok=True)
         cache, keys = self._load_cache(), self._keys(jobs)
-        # 記録は、wav と一致するものだけを残す
+        # wav と一致する記録だけを残す
         done: dict[str, dict] = {}
         for rel, key in zip(rels, keys, strict=True):
             r = cache.get(rel)
@@ -453,13 +435,13 @@ class TtsAdapter(Adapter):
         if job.prev is not None:
             before = jobs[job.prev]
             path = _best(rels[job.prev], done[rels[job.prev]])
-            # まだ検査していない文に続けることがある。息やうなり声の付いたものには続けない
+            # 息やうなり声の付いたものには続けない
             if not too_long(before.text, sf.info(self.ctx.path(path)).duration):
                 prev = (path, before.text)
         ref_path = self.ctx.path(job.ref.path)
         best, level = None, float("inf")
         for cuts in range(CUT_RETRIES + 1):
-            # 検査のあとの読み直しと、同じ乱数を使わない
+            # 検査のあとの読み直しと、乱数を変える
             seed = self.p["seed"] + n + cuts * (self.p["max_retries"] + 1)
             x, sr = with_memory(self.synthesize, job, ref_path, seed, prev)
             x = trim_silence(x, sr)
@@ -468,7 +450,7 @@ class TtsAdapter(Adapter):
             if e <= CUT_LEVEL:
                 break
         else:
-            cuts += 1  # どれも途切れたので、終わりが一番静かなものを使う
+            cuts += 1  # どれも途切れたら、終わりが一番静かなものを使う
         sf.write(self.ctx.path(_try_path(rels[i], n)), best, sr)
         done[rels[i]]["tries"].append(TtsTry(duration=len(best) / sr, cuts=cuts).model_dump())
         self._save_cache(done)
@@ -492,8 +474,8 @@ class TtsAdapter(Adapter):
                 why.append("長すぎる")
             t.update(heard=heard, cer=c, why="、".join(why))
 
+    # 使う音声を決めて記録する
     def _settle(self, job: Job, rel: str, r: dict) -> None:
-        """これ以上読み直さない文の、使う音声を決める。"""
         tries = r["tries"]
         best = min(range(len(tries)), key=lambda n: tries[n]["cer"])
         t = tries[best]
@@ -503,7 +485,7 @@ class TtsAdapter(Adapter):
         if status == "failed":
             self.ctx.log(f"{rel}: {len(tries)} 回読んでも不合格({t['why']})「{t['heard']}」")
         elif job.ref is self.standard.get(job.ref.speaker):
-            status = "fallback"  # 手本が無くて、最初から最後まで標準音声で読む話者
+            status = "fallback"  # 標準音声で読む話者
         tmp = self.ctx.path("tts", "_best.wav")
         shutil.copyfile(self.ctx.path(_try_path(rel, best)), tmp)
         replace_durably(tmp, self.ctx.path(rel))
@@ -521,8 +503,8 @@ class TtsAdapter(Adapter):
         ).model_dump()
 
 
+# 文の長さに対して、音声が長すぎるか
 def too_long(text: str, seconds: float) -> bool:
-    """文の長さに対して、音声が長すぎるか。"""
     return seconds > 0.8 + 0.25 * moras(text)
 
 
@@ -530,13 +512,13 @@ def _try_path(rel: str, n: int) -> str:
     return f"{rel.removesuffix('.wav')}.{n}.wav"
 
 
+# 記録が指す音声
 def _files(rel: str, r: dict) -> list[str]:
-    """記録が指す音声。"""
     return [rel] if r["segment"] else [_try_path(rel, n) for n in range(len(r["tries"]))]
 
 
+# 一番良い音声。検査がまだなら、最初に読んだもの
 def _best(rel: str, r: dict) -> str:
-    """今のところ一番良い音声。検査がまだなら、最初に読んだもの。"""
     if r["segment"]:
         return rel
     cers = [float("inf") if t["cer"] is None else t["cer"] for t in r["tries"]]

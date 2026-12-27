@@ -1,5 +1,3 @@
-"""ステージ側(adapter)が使うインターフェース。ステージ環境のプロセス内で動く。"""
-
 from __future__ import annotations
 
 import argparse
@@ -29,9 +27,8 @@ class StageContext:
         print(f"[{self.req.stage}] {msg}", flush=True)
 
 
+# 1つのモデル(または処理方法)。DEFAULTS は設定できるパラメータの一覧
 class Adapter(ABC):
-    """1つのモデル(または処理方法)。`DEFAULTS` が設定できるパラメータの一覧を兼ねる。"""
-
     DEFAULTS: dict[str, Any] = {}
 
     def __init__(self, params: dict[str, Any]):
@@ -40,12 +37,14 @@ class Adapter(ABC):
             raise ValueError(f"{type(self).__name__}: 未知のパラメータ {sorted(unknown)}")
         self.p = {**self.DEFAULTS, **params}
 
+    # 使うモデルをダウンロードする
     def fetch(self, log) -> None:
-        """使うモデルをダウンロードしておく(`dub setup` が呼ぶ)。モデルを使わないなら何もしない。"""
+        pass
 
+    # 入力ファイルを読み、出力ファイルを書く。記録は ctx.result に入れる
     @abstractmethod
     def run(self, ctx: StageContext) -> None:
-        """入力ファイルを読み、出力ファイルを書く。記録したい値は ctx.result に入れる。"""
+        pass
 
 
 def main(argv: list[str]) -> None:

@@ -1,8 +1,5 @@
-"""評価用の回の音声と show notes を、各番組の RSS から eval/data/<show>/<episode>/ に取得する。
-
-公式文字起こしは、BBC はページから取得する。NPR は自動取得を拒否するので、ブラウザで開いて
-本文を `transcript_raw.txt` に保存しておく。Marketplace Tech には公式の文字起こしが無い。
-"""
+# 音声と show notes を、RSS から eval/data/<show>/<episode>/ に取得する。
+# NPR の文字起こしは、ブラウザで開いて `transcript_raw.txt` に保存しておく
 
 from __future__ import annotations
 

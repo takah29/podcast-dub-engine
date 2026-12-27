@@ -9,7 +9,6 @@
 # torch = { index = "pytorch" }
 # torchaudio = { index = "pytorch" }
 # ///
-"""話者類似度: ECAPA-TDNN (speechbrain/spkrec-ecapa-voxceleb) の埋め込みのコサイン類似度。"""
 
 import json
 import sys

@@ -1,13 +1,5 @@
-"""話者ごとに、声質複製の手本にする 8〜15 秒の区間を選ぶ。
-
-条件: 単一話者・ほかの話者と重ならない・発話が途切れない・BGM や雑音が少ない。
-BGM の有無は、語と語の間の静かな部分の大きさ(発話との差)で見積もる。
-既定では、きれいな区間のうち、落ち着いた話し方の区間を選ぶ。
-複製した声は、手本の話し方の勢いと音色を引き継ぐため(張りのある語りを手本にすると、全体が硬くなる)。
-
-きれいな区間が短すぎる話者は、条件を問わず、発話を全部つないで手本にする。
-急に別人の声で読まれるより、本人に少し似ていない声の方が気にならないため。
-"""
+# 話者ごとに、声の手本にする区間を選ぶ。
+# ほかの話者と重ならず、雑音が少なく、落ち着いた区間を選ぶ。短すぎる話者は、発話を全部つなぐ
 
 import numpy as np
 import soundfile as sf
@@ -16,23 +8,23 @@ from dub_core.stage_api import Adapter, StageContext
 from dub_core.stagelib.pitch import pitch_track
 
 
+# 20ms ごとの音量の、上位と下位の差
 def snr_db(x: np.ndarray, sr: int) -> float:
-    """20ms ごとの音量の、上位と下位の差。BGM や雑音があると隙間が静かにならず、小さくなる。"""
     n = int(sr * 0.02)
     frames = x[: len(x) // n * n].reshape(-1, n)
-    if not len(frames):  # 20ms に満たない(公式文字起こしの、長さ 0 の語など)
+    if not len(frames):  # 20ms に満たない
         return 0.0
     db = 10 * np.log10((frames**2).mean(1) + 1e-9)
     return float(np.percentile(db, 85) - np.percentile(db, 5))
 
 
+# 高さの幅(半音)、速さ(語/秒)、高さ(Hz)、音量の揺れ(dB)
 def calmness(x: np.ndarray, sr: int, words: int) -> tuple[float, float, float, float] | None:
-    """話し方の勢い: 高さの幅(半音、10〜90%)、速さ(語/秒)、高さ(Hz)、音量の揺れ(dB)。"""
     f0 = pitch_track(x, sr)
     if len(f0) < 20:
         return None
     st = 12 * np.log2(f0 / np.median(f0))
-    st = st[np.abs(st) < 7]  # 半オクターブ以上離れた値は、倍や半分に測り違えたものとみなす
+    st = st[np.abs(st) < 7]  # 倍や半分に測り違えた値を除く
     n = int(sr * 0.016)
     db = 10 * np.log10((x[: len(x) // n * n].reshape(-1, n) ** 2).mean(1) + 1e-12)
     db = db[db > db.max() - 30]
@@ -86,8 +78,8 @@ class AdapterImpl(Adapter):
             "short_refs": sum(r.duration < self.p["min_sec"] for r in refs),
         }
 
+    # 話者の発話を、長いものから max_sec まで選び、話した順につなぐ。(音声, 書き起こし)
     def _whole(self, turns, others, audio, sr) -> tuple[np.ndarray, str]:
-        """話者の発話を、長いものから max_sec まで選び、話した順につなぐ。(音声, 書き起こし)"""
         hi, m = self.p["max_sec"], self.p["margin"]
         picked, total = [], 0.0
         for t in sorted(turns, key=lambda t: t.start - t.end):
@@ -105,8 +97,8 @@ class AdapterImpl(Adapter):
         text = " ".join(t.text for t in sorted(picked, key=lambda t: t.start))
         return (np.concatenate(clips[:-1]) if clips else gap[:0]), text
 
+    # きれいさが最良から 6dB 以内で、最も落ち着いた区間
     def _calm(self, found: list, audio: np.ndarray, sr: int):
-        """文末で終わる十分な長さの区間のうち、きれいさが最良から 6dB 以内で、最も落ち着いた区間。"""
         lo = self.p["min_sec"]
         full = [w for w in found if w[4] and w[2] - w[1] >= lo]
         if len(full) < 2:
@@ -132,13 +124,13 @@ class AdapterImpl(Adapter):
         score = z[:, 0] + z[:, 1] + 0.5 * z[:, 2] + 0.5 * z[:, 3]
         return kept[int(np.argmin(score))][:5]
 
+    # 手本の候補: (点数, 始め, 終わり, 文, 文末で終わるか, 発話と隙間の差)
     def _windows(self, turns, others, audio, sr):
-        """手本の候補: (点数, 始め, 終わり, 文, 文末で終わるか, 発話と隙間の差)。"""
         lo, hi, m = self.p["min_sec"], self.p["max_sec"], self.p["margin"]
         for t in turns:
             ws = t.words
             for i in range(len(ws)):
-                # 文頭から始まる区間だけを見る(抑揚が自然に始まる手本にする)
+                # 文頭から始まる区間だけを見る
                 if i and ws[i - 1].text[-1:] not in ".?!":
                     continue
                 for j in range(i, len(ws)):
@@ -153,7 +145,7 @@ class AdapterImpl(Adapter):
                     tail = min(m, (ws[j + 1].start - b) / 2) if j + 1 < len(ws) else m
                     s, e = max(0, a - max(lead, 0)), b + max(tail, 0)
                     snr = snr_db(audio[int(s * sr) : int(e * sr)], sr)
-                    # 長さが足りないことを最も重く見て、次に静かさ、文末で終わるかを見る
+                    # 長さ、静かさ、文末で終わるかの順に重く見る
                     score = min(b - a, lo) / lo * 60 + min(snr, 45)
                     end = ws[j].text[-1:] in ".?!"
                     score += 6 if end else 0

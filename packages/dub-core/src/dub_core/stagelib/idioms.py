@@ -1,8 +1,4 @@
-"""字面どおりに訳すと意味が変わる(たいてい逆になる)英語の言い回しと、その意味の注。
-
-ローカルの LLM は、よくある慣用句は訳せるが、意味の分かれる語を取り違え、見直しでも気付かない。
-その語が出た発話にだけ、短い注を添える。どの意味かは文脈で決めさせる。
-"""
+# 字面どおりに訳すと意味が変わる言い回しと、その注
 
 from __future__ import annotations
 
@@ -68,5 +64,4 @@ _COMPILED = [(re.compile(rf"\b(?:{k})", re.IGNORECASE), v) for k, v in _NOTES.it
 
 
 def idiom_notes(text: str) -> list[str]:
-    """text に出てくる言い回しの注。無ければ空。"""
     return [note for pat, note in _COMPILED if pat.search(text)]

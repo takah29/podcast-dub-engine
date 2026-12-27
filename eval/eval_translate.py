@@ -1,8 +1,5 @@
-"""翻訳の候補を評価する。上流(ASR と話者分離)は固定し、公式の文字起こしを基準に採点する。
-
-cd eval && uv run python eval_translate.py run [候補 …] [@回 …]
-cd eval && uv run python eval_translate.py judge [候補 …]    # 判定 LLM(GPU)と品質推定
-"""
+# uv run python eval_translate.py run [候補 …] [@回 …]
+# uv run python eval_translate.py judge [候補 …]
 
 from __future__ import annotations
 
@@ -28,8 +25,8 @@ def upstream(name: str):
     return RUNS / "diarize" / DIAR / name / "turns.json"
 
 
+# 発話 ID → 公式文字起こしの対応する部分(相づちは除く)
 def official_turns(ep) -> dict[str, str]:
-    """発話 ID → 公式文字起こしの対応する部分(相づちは除く)。"""
     turns = [t for t in Turns.load(upstream(ep_name(ep))).turns if t.kind == "speech"]
     text = " ".join(x.text for x in load_reference(ep))
     return dict(
@@ -60,8 +57,8 @@ def run(args: list[str]) -> None:
             print(name, ep_name(ep), rec and (rec["seconds"], rec["peak_vram_mb"], rec["metrics"]))
 
 
+# 回 → {"turns": 発話, "official": 公式の英文, "ja": {候補: {発話 ID: 訳}}}
 def load_items() -> dict[str, dict]:
-    """回 → {"turns": 発話, "official": 公式の英文, "ja": {候補: {発話 ID: 訳}}}"""
     out = {}
     for ep in (e for e in episodes() if ep_name(e) in EPISODES):
         ja = {}
@@ -103,7 +100,7 @@ def judge(only: list[str]) -> None:
                     "outputs": {
                         n: script([(t.speaker, d["ja"][n][t.id]) for t in w])
                         for n in names
-                        if not n.endswith("@official")  # 参考値で、実際には選べない
+                        if not n.endswith("@official")  # 参考値なので除く
                     },
                 }
             )

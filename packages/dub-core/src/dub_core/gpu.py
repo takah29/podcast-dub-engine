@@ -1,7 +1,4 @@
-"""ステージのプロセス(子孫を含む)が使う VRAM の最大値を、外から計測する。
-
-torch 以外(ctranslate2, llama.cpp など)の使用量も数えるため nvidia-smi を使う。
-"""
+# 子孫を含むプロセスが使う VRAM の最大値を、nvidia-smi で測る
 
 from __future__ import annotations
 

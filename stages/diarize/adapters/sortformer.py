@@ -1,5 +1,3 @@
-"""NVIDIA Sortformer 系(Streaming Sortformer は最大4話者、Nemotron 3 Diarization は8話者)。"""
-
 import torch
 from dub_core.schemas import DiarSegment
 from dub_core.stage_api import StageContext
@@ -14,7 +12,7 @@ class AdapterImpl(DiarizeAdapter):
         **TURN_DEFAULTS,
         **COMMON_DEFAULTS,
         "model": "nvidia/diar_streaming_sortformer_4spk-v2.1",
-        # 一括処理なので、遅延は大きいが最も正確な設定(モデルカードの値)
+        # モデルカードの、最も正確な設定
         "chunk_len": 340,
         "right_context": 40,
         "fifo_len": 40,

@@ -1,5 +1,3 @@
-"""scorers/ のスクリプト(モデルを使う指標)を、それぞれの環境で動かす。"""
-
 from __future__ import annotations
 
 import json
@@ -12,8 +10,8 @@ from dub_core.envs import clean_environ
 SCORERS = Path(__file__).resolve().parent.parent / "scorers"
 
 
+# items を JSON で渡し、同じ順のスコアを受け取る
 def run_scorer(name: str, items: list[dict]) -> list[float]:
-    """items を JSON で渡し、同じ順のスコアを受け取る。"""
     with tempfile.TemporaryDirectory() as t:
         src, dst = Path(t) / "in.json", Path(t) / "out.json"
         src.write_text(json.dumps(items, ensure_ascii=False), "utf-8")
@@ -37,11 +35,11 @@ def utmos(paths: list[str]) -> list[float]:
     return run_scorer("utmos", [{"path": p} for p in paths])
 
 
+# 0〜25 で、小さいほど良い
 def metricx_qe(pairs: list[tuple[str, str]]) -> list[float]:
-    """MetricX-24(参照なし)。0〜25 で、小さいほど良い。"""
     return run_scorer("metricx", [{"src": s, "mt": m} for s, m in pairs])
 
 
+# 処理時間 ÷ 音声の長さ
 def rtf(seconds: float, audio_seconds: float) -> float:
-    """処理時間 ÷ 音声の長さ。小さいほど速い。"""
     return seconds / audio_seconds

@@ -1,5 +1,3 @@
-"""手本の区間選び。"""
-
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,7 +35,7 @@ def test_calmness_sees_a_wider_pitch_range():
 
 
 def test_speaker_without_calm_candidates_uses_the_cleanest(tmp_path):
-    # 発話が1つだけの話者は、落ち着いた区間を比べて選べない。最もきれいな区間を使う
+    # 発話が1つだけなら、最もきれいな区間を使う
     sr = 16000
     sf.write(tmp_path / "audio_orig.wav", _tone(150, sr, 6.0) * 0.5, sr)
     words = [Word(text=f"w{i}", start=0.5 + i, end=1.4 + i) for i in range(4)]
@@ -54,8 +52,8 @@ def test_speaker_without_calm_candidates_uses_the_cleanest(tmp_path):
     assert ref.text == "w0 w1 w2 end." and (tmp_path / ref.path).exists()
 
 
+# spans: (話者, 始め, 終わり)。S1 の手本と、その音声を返す
 def choose(tmp_path, spans):
-    """spans: (話者, 始め, 終わり) の発話から手本を選ぶ。S1 の手本と、その音声を返す。"""
     sr = 16000
     x = np.zeros(sr * 30, dtype=np.float32)
     turns, segs = [], []

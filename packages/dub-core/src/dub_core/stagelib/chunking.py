@@ -1,16 +1,10 @@
-"""長い音声を、VAD が見つけた無音の位置だけで区切る。"""
-
 from __future__ import annotations
 
 from ..schemas import Span
 
 
+# 発話区間を max_len 秒以下にまとめる。切れ目は区間の間だけ。余白 pad は、隣との中点を越えない
 def speech_chunks(segments: list[Span], max_len: float, pad: float = 0.2) -> list[Span]:
-    """発話区間を `max_len` 秒以下のまとまりにする。切れ目は必ず区間と区間の間(無音)。
-
-    1つの発話区間だけで `max_len` を超えるときは、その区間をそのまま1つにする
-    (単語の途中では切らない)。前後の余白 `pad` は、隣の区間との中点を越えない。
-    """
     segs = sorted((s for s in segments if s.end > s.start), key=lambda s: s.start)
     groups: list[tuple[int, int]] = []
     for i, s in enumerate(segs):

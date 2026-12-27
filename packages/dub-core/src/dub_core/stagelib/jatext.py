@@ -1,5 +1,3 @@
-"""日本語の訳文を、読み上げ用の表記に直し、読み上げ単位に分ける。"""
-
 from __future__ import annotations
 
 import re
@@ -7,7 +5,7 @@ from difflib import SequenceMatcher
 
 from .cer import edit_distance
 
-# 全角の記号は、半角と見分けがつくように文字コードで書く(\uff01 = 全角の !、\uff1f = 全角の ?)
+# \uff01 = 全角の !、\uff1f = 全角の ?
 _END = "。!?\uff01\uff1f…"
 _LETTERS = dict(
     zip(
@@ -19,35 +17,35 @@ _LETTERS = dict(
 )
 
 
-# 文頭の笑い声。「はは(母)」や「ふふ」で始まる普通の語と紛れないよう、区切りが続くものだけ
+# 文頭の笑い声。区切りが続くものだけ
 _LAUGH = re.compile(
     rf"(^|[{_END}「『])\s*(?:あは(?:は|っ)+|はは+っ?|[うえ]?[ふへ]{{2,}}っ?)(?:[、{_END}]+|$)"
 )
 
 
+# 笑い声を落とす
 def drop_laughter(text: str) -> str:
-    """笑い声を落とす。読み上げると、わざとらしく聞こえるため。"""
     return _LAUGH.sub(r"\1", text)
 
 
+# 直した訳にだけある、かなの重なり(うまくくいった)
 def new_doubling(old: str, new: str) -> str:
-    """直した訳にだけある、かなの重なり(うまくくいった)。書き損じの疑いがある。"""
-    # ええ・まま・おお・いい・ここ・とと(〜することと、)は普通に出てくる
+    # ええ・まま・おお・いい・ここ・とと は除く
     found = re.findall(r"([ぁ-ん])\1", new)
     return next((c * 2 for c in found if c not in "えまおいこと" and c * 2 not in old), "")
 
 
+# 校正した文から、助詞や活用の小さな直しだけを反映する
 def small_fixes(old: str, new: str) -> str:
-    """校正した文から、助詞や活用の小さな直しだけを元の文に反映する。言い換えや表記の変更は捨てる。"""
     out, last = [], 0
     for op, i, j, k, m in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
         if op == "equal":
             continue
         a, b = old[i:j], new[k:m]
         kana = re.fullmatch(r"[ぁ-ん]*", a + b) and len(a) <= (1 if b else 2) and len(b) <= 2
-        # 文末を変えると、時制や、問いかけかどうかが変わる
+        # 文末は変えない
         ends = old[j : j + 1] in ("", *_END)
-        # 個人の個人的な。「本当に、本当に」のような強調は残す
+        # 「本当に、本当に」のような強調は残す
         twice = not b and len(a) >= 2 and "、" not in a and a[:2] in old[max(0, i - 4) : i]
         if (kana and not ends) or twice:
             out += [old[last:i], b]
@@ -55,8 +53,8 @@ def small_fixes(old: str, new: str) -> str:
     return "".join(out) + old[last:]
 
 
+# 変えた所を、前後の字を付けて短く書く
 def changes(old: str, new: str) -> str:
-    """どこを変えたかを、前後の字を付けて短く書く。"""
     return " ".join(
         f"{old[max(0, i - 6) : i]}[{old[i:j]}→{new[k:m]}]{old[j : j + 6]}"
         for op, i, j, k, m in SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
@@ -64,28 +62,24 @@ def changes(old: str, new: str) -> str:
     )
 
 
+# 直した訳から消えた人名(カタカナの・つなぎ)
 def lost_names(old: str, new: str) -> set[str]:
-    """直した訳から消えた人名(カタカナの・つなぎ)。認識の誤りに合わせて、正しい名前を壊すことがある。"""
     return set(re.findall(_NAME, old)) - set(re.findall(_NAME, new))
 
 
 _NAME = r"[ァ-ヶー]+(?:・[ァ-ヶー]+)+"
 
 
+# 表記の揺れ(長音、促音、ヴとブ)を除いた、名前の音
 def _sound(name: str) -> str:
-    """表記の揺れ(長音、促音、ヴとブ)を除いた、名前の音。"""
     for a, b in (("ヴァ", "バ"), ("ヴィ", "ビ"), ("ヴェ", "ベ"), ("ヴォ", "ボ"), ("ヴ", "ブ")):
         name = name.replace(a, b)
     return re.sub("[ーッ]", "", name)
 
 
+# 表記の揺れを、決めた名前にそろえる(メーガン・ハッカーティ → メガン・ハッカーティ)。
+# people は、姓が同じで名が少し違うだけでも、同じ人とみなす
 def unify_names(text: str, names: list[str], people: list[str] | None = None) -> str:
-    """「メーガン・ハッカーティ」のような表記の揺れを、決めた名前(メガン・ハッカーティ)にそろえる。
-
-    似ているだけでは変えない。「シー・シェイプト」と「ケー・シェイプト」は、別の語である。
-    ただし people(話者の名前)は、姓が同じで名が少しだけ違えば、同じ人の揺れとみなす
-    (ダレリン・ヴァスク → ドゥレリン・ヴァスク)。
-    """
     firsts = {n.partition("・")[0] for n in people or []}
     for who in filter(lambda n: re.fullmatch(_NAME, n), people or []):
         first, _, last = who.partition("・")
@@ -100,9 +94,7 @@ def unify_names(text: str, names: list[str], people: list[str] | None = None) ->
             x = m.group()
             return first if x not in firsts and edit_distance(x, first) == 1 else x
 
-        if (
-            len(first) >= 5
-        ):  # 名だけで呼ぶとき。頭の2字と最後の字が同じで、1字だけ違う(ドゥレロンさん)
+        if len(first) >= 5:  # 名だけで呼ぶとき
             text = re.sub(
                 rf"(?<![ァ-ヶー・]){first[:2]}[ァ-ヶー]+{first[-1]}(?![ァ-ヶー・])", given, text
             )
@@ -110,7 +102,7 @@ def unify_names(text: str, names: list[str], people: list[str] | None = None) ->
     return re.sub(_NAME, lambda m: known.get(_sound(m.group()), m.group()), text)
 
 
-# LLM が英字のまま残しやすい語。聞き直すと時間がかかるので、ここで読みにする
+# 読みにする英単語
 _WORDS = {
     "youtube": "ユーチューブ",
     "tiktok": "ティックトック",
@@ -142,14 +134,11 @@ _WORD = re.compile(
 _HALF = {c + 0xFEE0: c for c in range(0x30, 0x7B) if chr(c).isalnum()}
 
 
+# 通貨や記号を読みに直す。1文字ずつ読む略語(AI、14A)は英字のまま
 def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
-    """翻訳専用モデルの訳を、読み上げ用の表記にする(通貨・記号を読みに直す)。
-
-    1文字ずつ読む略語(AI、14A)は、英字のまま残す。
-    """
     text = text.translate(_HALF)
     for k in sorted(terms or {}, key=len, reverse=True):
-        # 前後が英数字のときは、別の語の一部なので触らない
+        # 前後が英数字のものは除く
         text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(k)}(?![A-Za-z0-9])", terms[k], text)
     text = drop_laughter(text)
     num = r"(\d[\d,.]*\d|\d)((?:[万億兆]|\s?(?:million|billion))?)"
@@ -158,13 +147,13 @@ def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     text = re.sub(r"(?<=\d)\s?[%\uff05]", "パーセント", text)
     text = re.sub(r"[(\uff08][^()\uff08\uff09]*[)\uff09]", "", text)
     text = re.sub(r"[()\uff08\uff09]", "", text)  # 対になっていないかっこ
-    # ダッシュ・コロン・斜線は、間を表す読点にする(時刻の 3:30 などは数字に挟まれるので残る)
+    # ダッシュ・コロン・斜線は読点にする
     text = re.sub(r"\s*(?:[\u2014\u2015\u2500]+|(?<!\d)[:\uff1a/\uff0f](?!\d))\s*", "、", text)
     text = re.sub(r"\s*[&\uff06]\s*", "アンド", text)
     text = re.sub(r"、(?=[、。!?\uff01\uff1f」』])|(?<=[。!?\uff01\uff1f「『])、", "", text)
-    # 「行って」は、いって とも読める。おこなって と読むのが明らかなものは、かなにする
+    # 「おこなって」と読む「行って」は、かなにする
     text = re.sub(r"(?<=を)行(?=っ[てた])|(?<=[がも])行(?=って[いお])", "おこな", text)
-    # 一人称は「私」にそろえる。話者の性別や人柄を、名前や話題から決めつけない
+    # 一人称は「私」にそろえる
     text = re.sub(
         r"(?:俺|(?<![下公家従忠])僕)(たち|ら)?", lambda m: "私" + "たち" * bool(m[1]), text
     )
@@ -173,19 +162,16 @@ def spoken_form(text: str, terms: dict[str, str] | None = None) -> str:
     return re.sub(r"(?<![A-Za-z])([A-Z]{2,5})(?:'?s)(?![A-Za-z])", r"\1", text)
 
 
+# 訳に残った英単語。大文字と数字だけの略語は除く
 def english_left(text: str) -> str | None:
-    """訳に残った英単語。大文字と数字だけの略語(AI、14A、CFET)は、英字のままでよい。"""
     for m in re.finditer(r"[A-Za-z]{2,}", text):
         if not re.fullmatch("[A-Z]{2,5}", m.group()):
             return m.group()
     return None
 
 
+# 1文字ずつの読みで書かれた略語を、英字に戻す(エーアイ → AI)
 def short_term(en: str, ja: str) -> str:
-    """用語の訳に、1文字ずつの読みで書かれた略語があれば、英字に戻す(エーアイ → AI)。
-
-    ナサ(NASA)のように、単語として読むものは変えない。
-    """
     if re.fullmatch(r"\d+[A-Z]{1,3}|[A-Z]{1,3}-?\d+", en):  # 14A、N3
         return en
     for run in re.findall(r"(?<![A-Za-z])[A-Z]{2,5}(?![A-Za-z])|(?<=[a-z])[A-Z]{2,5}\b", en):
@@ -193,8 +179,8 @@ def short_term(en: str, ja: str) -> str:
     return ja
 
 
+# 略語を1文字ずつの読みにする(NPR → エヌピーアール、14A → 14エー)
 def spell_letters(text: str) -> str:
-    """大文字の略語と、1字だけの英字を、1文字ずつの読みにする(NPR → エヌピーアール、14A → 14エー)。"""
     text = re.sub(
         r"(?<![A-Za-z])[A-Za-z](?![A-Za-z'’])", lambda m: _LETTERS[m.group().upper()], text
     )
@@ -205,16 +191,16 @@ def spell_letters(text: str) -> str:
     )
 
 
+# 文末に句点を補う
 def finish(text: str) -> str:
-    """文末に句点を補う。無いと TTS の文末の抑揚が不安定になる。"""
     return text if not text or text[-1] in _END + "」』" else text.rstrip("、,. ") + "。"
 
 
 _SENT = re.compile(rf".+?(?:[{_END}]+[」』)\uff09]*|$)", re.DOTALL)
 
 
+# 長い文を読点の位置で、なるべく均等に分ける。読点が無ければ上限で切る
 def _split_at(text: str, max_chars: int) -> list[str]:
-    """長い文を読点の位置で、なるべく均等に分ける。読点が無ければ上限で切る。"""
     if len(text) <= max_chars:
         return [text]
     cuts = [m.end() for m in re.finditer(r"、", text) if 0 < m.end() < len(text)]
@@ -227,12 +213,8 @@ def _split_at(text: str, max_chars: int) -> list[str]:
     return _split_at(text[:c], max_chars) + _split_at(text[c:], max_chars)
 
 
+# max_chars を超える文は読点で分け、min_chars 未満の文は隣とまとめる
 def split_sentences(text: str, max_chars: int = 80, min_chars: int = 12) -> list[str]:
-    """訳文を文に分ける。
-
-    `max_chars` を超える文は読点で分ける。`min_chars` 未満の短い文(「ええ。」など)は、
-    単独で読ませると不安定になるので、隣の文とまとめて読ませる。
-    """
     text = re.sub(r"\s*\n\s*", "", text).strip()
     parts: list[str] = []
     for m in _SENT.finditer(text):

@@ -1,5 +1,3 @@
-"""判定に使うローカル LLM。翻訳の候補とは別系統のモデルを使う。"""
-
 from __future__ import annotations
 
 import hashlib
@@ -20,12 +18,10 @@ REPO, FILE = "unsloth/Qwen3.8-27B-GGUF", "Qwen3.8-27B-UD-IQ4_XS.gguf"
 
 
 class JudgeLLM:
-    """`with JudgeLLM() as llm: llm.ask(...)`。バイナリは translate ステージが入れたものを使う。"""
-
+    # cache を渡すと、応答を保存して再利用する
     def __init__(
         self, repo: str = REPO, file: str = FILE, ctx: int = 8192, cache: Path | None = None
     ) -> None:
-        """cache を渡すと応答を保存し、途中で止まっても続きから採点できる。"""
         self.cache = cache
         self.saved: dict[str, str] = {}
         self.asked: set[str] = set()
@@ -60,12 +56,8 @@ class JudgeLLM:
         self.proc.terminate()
         self.proc.wait(timeout=60)
 
+    # 同じ質問が続いたら、温度を上げて聞き直す
     def ask(self, prompt: str) -> str:
-        """同じ質問には保存した応答を返す。
-
-        同じ質問が続けて来るのは、応答が読めずに聞き直すとき。温度 0 では同じ応答しか返らないので、
-        聞き直しでは温度を上げる。
-        """
         key = hashlib.sha256(f"{self.name}\n{prompt}".encode()).hexdigest()
         if key in self.saved:
             self.asked.add(key)

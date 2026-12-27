@@ -1,8 +1,5 @@
-"""話者分離の候補を評価する。上流の ASR は固定する。
-
-cd eval && uv run python eval_diarize.py run [候補 …]
-cd eval && uv run python eval_diarize.py score
-"""
+# uv run python eval_diarize.py run [候補 …]
+# uv run python eval_diarize.py score
 
 from __future__ import annotations
 

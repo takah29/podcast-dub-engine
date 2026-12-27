@@ -1,5 +1,3 @@
-"""同梱物・環境・ロックの置き場所。"""
-
 from __future__ import annotations
 
 import os
@@ -10,8 +8,8 @@ from . import __version__
 _PKG = Path(__file__).resolve().parent
 
 
+# `stages/` と `configs/` を含むディレクトリ
 def bundle_root() -> Path:
-    """`stages/` と `configs/` を含むディレクトリ。wheel では同梱物、開発時はリポジトリ直下。"""
     bundled = _PKG / "_bundle"
     if (bundled / "stages").is_dir():
         return bundled

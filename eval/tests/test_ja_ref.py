@@ -1,5 +1,3 @@
-"""声を複製するときの、日本語の手本。"""
-
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,7 +39,6 @@ def test_japanese_refs_are_reused(tmp_path, monkeypatch):
 
 
 def test_maker_uses_the_best_voice(tmp_path, monkeypatch):
-    """手本を作る処理は、読みは検査せず、声が崩れたときだけ読み直す。"""
     sr = 16000
 
     def voice(hz):

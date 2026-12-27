@@ -1,4 +1,4 @@
-"""読み上げた音声を書き取る。Cohere Transcribe 2 の環境(asr)で動く。"""
+# 読み上げた音声を書き取る。asr の環境で動く
 
 import numpy as np
 import soundfile as sf

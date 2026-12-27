@@ -1,5 +1,3 @@
-"""ffmpeg で ASR 用と手本用の wav を作り、Silero VAD で発話区間を検出する。"""
-
 import subprocess
 
 import soundfile as sf

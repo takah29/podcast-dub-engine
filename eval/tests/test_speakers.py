@@ -1,5 +1,3 @@
-"""声の特徴による、話者の割り当ての見直し。"""
-
 import numpy as np
 from dub_core.stagelib.speakers import recheck_speakers
 
@@ -40,7 +38,6 @@ def test_strangers_in_one_speaker_are_split():
 
 
 def test_two_talkative_people_in_one_speaker_are_split():
-    # どちらもたくさん話すので、話者の平均は2人の中間になり、発話ごとの比較では気づけない
     truth = [A] * 6 + [B] * 6
     vs = [voice(v, i) for i, v in enumerate(truth)]
     c = np.eye(64)[2]
@@ -50,7 +47,6 @@ def test_two_talkative_people_in_one_speaker_are_split():
 
 
 def test_one_person_with_varied_voice_is_not_split():
-    # 同じ人でも、広告の読み上げなどでは声が少し離れる
     ad = 0.8 * A + 0.6 * B
     vs = [voice(A, i) for i in range(6)] + [voice(ad, i) for i in range(6, 12)]
     assert recheck_speakers(["S1"] * 12, vs, [8.0] * 12) == ["S1"] * 12

@@ -8,11 +8,7 @@
 # [tool.uv.sources]
 # torch = { index = "pytorch" }
 # ///
-"""MetricX-24 hybrid large(参照なしの品質推定)。0〜25 で小さいほど良い。
-
-google-research/metricx の MT5ForRegression と同じ計算: デコーダに開始トークンを1つ与え、
-その位置の logits のうち <extra_id_10> を回帰値として読み、0〜25 に切り詰める。
-"""
+# MetricX-24 hybrid large。デコーダの最初の位置の <extra_id_10> の logit を回帰値として読む
 
 import json
 import sys

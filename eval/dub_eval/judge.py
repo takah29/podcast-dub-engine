@@ -1,5 +1,3 @@
-"""LLM による翻訳の採点。候補名を伏せ、発話ごとに提示順をランダム化する。"""
-
 from __future__ import annotations
 
 import json
@@ -28,6 +26,7 @@ PROMPT = """英語ポッドキャストを日本語音声に吹き替えるた�
 JSON だけを出力してください。形式: {{"A": {{"completeness": 5, "accuracy": 5, "spoken": 5, "names": 5}}, ...}}"""
 
 
+# outputs は {候補名: 訳文}。候補名は伏せ、並べる順は乱数で決める
 def judge_item(
     source: str,
     context: str,
@@ -35,7 +34,6 @@ def judge_item(
     ask: Callable[[str], str],
     rng: random.Random,
 ) -> dict[str, dict[str, int]]:
-    """1発話分。`outputs` は {候補名: 訳文}。返り値も候補名で引ける。"""
     names = list(outputs)
     rng.shuffle(names)
     labels = {chr(ord("A") + i): n for i, n in enumerate(names)}

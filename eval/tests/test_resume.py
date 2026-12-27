@@ -1,8 +1,3 @@
-"""途中で止まっても記録が壊れず、再実行で続きから同じ結果になること。
-
-モデルと GPU は使わない。読み上げは文と乱数の種で長さの決まる音、聞き取りは読ませた文をそのまま返す。
-"""
-
 import importlib
 import importlib.machinery
 import importlib.util
@@ -44,8 +39,9 @@ ITEMS = [
 ]
 
 
+# except Exception では捕まらない停止
 class Stop(BaseException):
-    """止められたことにする。プロセスを止めたときと同じく、except Exception では捕まらない。"""
+    pass
 
 
 def tone(sec: float, hz: float = 130.0, gain: float = 0.3) -> np.ndarray:
@@ -64,8 +60,8 @@ class Said:
     stop_at: tuple[str, int] | str | None = None
 
 
+# 読ませた文をそのまま返す。wrong にある (文, 読んだ回) だけは、違う文を返す
 def fake_hear(ctx, model, paths) -> list[str]:
-    """読ませた文をそのまま返す。wrong にある (文, 読んだ回) だけは、違う文に聞こえたことにする。"""
     Said.events.append(f"検査 {len(paths)}")
     if Said.stop_at == "検査":
         raise Stop
@@ -159,8 +155,8 @@ def records(wd: Path) -> dict:
     return json.loads((wd / "tts" / "_cache.json").read_text("utf-8"))
 
 
+# 記録のある文は、wav があり、長さが記録と一致する
 def assert_consistent(wd: Path) -> None:
-    """記録のある文は、wav がそこにあり、長さが記録と一致する。"""
     for rel, hit in records(wd).items():
         if not hit["segment"]:
             assert all((wd / p).exists() for p in tts._files(rel, hit))
@@ -177,7 +173,6 @@ def wavs(wd: Path) -> dict[str, bytes]:
 
 @pytest.fixture(scope="module")
 def baseline(tmp_path_factory):
-    """止めずに最後まで読み上げた結果。"""
     mp = pytest.MonkeyPatch()
     mp.setattr(tts, "hear", fake_hear)
     reset()
@@ -188,8 +183,8 @@ def baseline(tmp_path_factory):
     return qc, wavs(ctx.workdir)
 
 
+# name で始まるファイルへの書き込みを、途中で失敗させる
 def half_then_fail(monkeypatch, name: str) -> None:
-    """name で始まるファイルへの書き込みを、半分書いたところで失敗させる。"""
     text, data = Path.write_text, Path.write_bytes
 
     def write_text(self, s, *a, **k):
@@ -243,8 +238,8 @@ def test_voices_yaml_survives_a_failed_write(tmp_path, monkeypatch):
     assert path.read_bytes() == before
 
 
+# tts の `adapters` と名前が重なるので、別名で読み込む
 def load_translate():
-    """読み上げと同じ `adapters` という名前なので、別名の包みとして読み込む。"""
     if "tr_adapters" not in sys.modules:
         spec = importlib.machinery.ModuleSpec("tr_adapters", None, is_package=True)
         pkg = importlib.util.module_from_spec(spec)
@@ -263,7 +258,6 @@ def test_terms_are_not_kept_for_later_episodes(tmp_path, monkeypatch):
         "speakers": [{"speaker": "S1", "name": "Mark Hobel", "en": "Mark Hobel"}],
         "terms": [{"en": "Anthropocene", "ja": "人新世", "person": False, "heard": []}],
     }
-    # 前の版が残した辞書は、読まない
     (tmp_path / "dict.yaml").write_text("Anthropocene: アントロポセン\n", "utf-8")
     turns = [Turn(id="u1", speaker="S1", start=0, end=1, text="the Anthropocene", words=[])]
     assert a._brief(turns)[1] == {"Anthropocene": "人新世"}
@@ -271,7 +265,6 @@ def test_terms_are_not_kept_for_later_episodes(tmp_path, monkeypatch):
 
 
 def test_long_script_is_read_in_parts(tmp_path):
-    """文脈に収まらない長い台本は、広告探しも下調べも、分けて読ませて合わせる。"""
     mod = load_translate()
     base = mod.TranslateAdapter
     cls = type("T", (base,), {k: lambda *a, **k: None for k in base.__abstractmethods__})

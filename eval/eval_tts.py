@@ -1,10 +1,7 @@
-"""TTS の候補を評価する。話者・手本・訳文は全候補で同じものに固定する。
-
-cd eval && uv run python eval_tts.py run [候補 …] [@回 …]
-cd eval && uv run python eval_tts.py score     # 話者類似度、UTMOSv2 など
-cd eval && uv run python eval_tts.py preview 候補 [回]   # 会話の順につないだ試聴用の音声を preview/ に作る
-cd eval && uv run python eval_tts.py listen    # 候補名を伏せた聞き比べ用の音声を listen/ に作る
-"""
+# uv run python eval_tts.py run [候補 …] [@回 …]
+# uv run python eval_tts.py score
+# uv run python eval_tts.py preview 候補 [回]   会話の順につないだ音声を preview/ に作る
+# uv run python eval_tts.py listen              候補名を伏せた音声を listen/ に作る
 
 from __future__ import annotations
 
@@ -25,7 +22,6 @@ SPEAKERS, UTTERANCES = 2, 5
 
 
 def upstream(ep) -> dict[str, object]:
-    """TTS に渡すファイル。手本の切り出しは全候補で共有する。"""
     name = ep_name(ep)
     work = RUNS / "refs" / name
     diar = RUNS / "diarize" / DIAR / name
@@ -71,7 +67,7 @@ def score() -> None:
                 rows.setdefault(name, []).append(row)
             rows[name][-1]["rec"] = rec
     flat = [r for v in rows.values() for r in v]
-    # 1秒に満たない音声は、どちらの指標も当てにならないので外す
+    # 1秒に満たない音声は採点しない
     long = [r for r in flat if r["duration"] >= 1.0]
     for r, s in zip(long, speaker_similarity([(r["ref"], r["file"]) for r in long]), strict=True):
         r["sim"] = s
@@ -89,7 +85,7 @@ def score() -> None:
             "similarity": mean(r["sim"] for r in v if "sim" in r),
             "utmos": mean(r["mos"] for r in v if "mos" in r),
             "chars_per_second": sum(len(r["text"]) for r in v) / seconds,
-            # 作り直しと判定用 ASR の時間も含む、ステージ全体の速さ
+            # 作り直しと判定も含む、ステージ全体の速さ
             "rtf": rtf(sum(r["seconds"] for r in recs), seconds),
             "peak_vram_mb": max(r["peak_vram_mb"] or 0 for r in recs),
         }
@@ -125,7 +121,7 @@ def listen() -> None:
     mapping = dict(sorted(zip(labels, names, strict=True)))
     refs = {r.speaker: r.path for r in Refs.load(first / "refs.json").refs}
     dst.mkdir(exist_ok=True)
-    for f in dst.glob("話者*"):  # 前回このコマンドで作ったもの
+    for f in dst.glob("話者*"):
         f.unlink()
     lines = []
     for k, spk in enumerate(top, 1):
@@ -143,8 +139,8 @@ def listen() -> None:
     print(f"{dst} に {len(lines)} 発話 × {len(names)} 候補を作りました。対応表は mapping.json")
 
 
+# つないで、音量をそろえる
 def _encode(files: list, dst) -> None:
-    """つないで、音量の差で印象が変わらないように大きさをそろえる。"""
     cmd = ["ffmpeg", "-v", "error", "-y"]
     for f in files:
         cmd += ["-i", str(f)]

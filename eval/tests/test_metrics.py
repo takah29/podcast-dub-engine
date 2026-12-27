@@ -27,7 +27,6 @@ def test_normalized_wer_ignores_verbatim_differences():
     hyp = "Um, I I think, er, you know, it is 20% of, like, the economy"
     assert wer(ref, hyp).wer > 0.5
     assert wer(ref, hyp, R).wer == 0
-    # 逆向き(正解だけにフィラーがある)でも同じ
     assert wer(hyp, ref, R).wer == 0
 
 
@@ -79,7 +78,6 @@ def test_cer_of_plain_abbreviations():
     assert reading_cer("14Aについては", "14aについては") == 0
     assert reading_cer("CFETとAIの2028年", "CFETとAIの2028年") == 0
     assert reading_cer("あと1、2年もすれば", "あと1,2年もすれば") == 0
-    # 読み崩れた「14A」は、誤りとして残る
     assert reading_cer("14Aについては、最初からです。", "重要Aについては最初からです") > 0
 
 
@@ -87,7 +85,6 @@ def test_drop_untranscribed():
     ref = "hello i am neil let us start the show".split()
     promo = "you can find our new video version online".split()
     spoken = ref[:4] + promo + ref[4:]
-    # 1つの候補だけの長い挿入は、作文なので残す
     made_up = spoken + "thank you for watching please subscribe now".split()
     kept, cut = drop_untranscribed(ref, {"a": spoken, "b": made_up, "c": ref})
     assert kept["a"] == ref and kept["c"] == ref
@@ -100,7 +97,6 @@ def test_rtf():
 
 
 def test_judge_is_blind_and_maps_back():
-    """候補名がプロンプトに出ず、順序を変えても点数が正しい候補に戻る。"""
     seen = set()
 
     def ask(prompt):

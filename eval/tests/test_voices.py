@@ -1,5 +1,3 @@
-"""話者ごとの声の指定(TTS の共通部分)。"""
-
 import json
 import subprocess
 import sys
@@ -95,7 +93,6 @@ def test_bundled_voices_are_complete():
 
 
 def test_bundled_voices_are_equally_loud():
-    """手本の音量は合成音声に引き継がれるので、声を足すときも -23 LUFS にそろえる。"""
     for name in load_presets()[1]:
         cmd = ["ffmpeg", "-hide_banner", "-nostats", "-i", str(VOICES_DIR / f"{name}.flac")]
         cmd += ["-af", "loudnorm=print_format=json", "-f", "null", "-"]
@@ -108,9 +105,7 @@ def test_presets_go_to_main_speakers_first():
     presets = {"low": 120, "mid": 160, "high": 210}
     got = assign_presets({"A": 125, "B": 122, "C": 210}, {"A": 10, "B": 90, "C": 50}, presets)
     assert got == {"B": "low", "C": "high", "A": "mid"}
-    # 女性の声が1つしか無くても、境目の女性に男性の声は当てない
     assert assign_presets({"F": 175}, {}, {"man": 182, "woman": 235}) == {"F": "woman"}
-    # 女性の声が使われていても同じ。最も話さない人の声を使い回す
     women = {"man": 120, "host": 210, "guest": 240}
     assert assign_presets({"F": 175}, {}, women, taken={"host": 90, "guest": 5}) == {"F": "guest"}
     many = assign_presets(dict.fromkeys("ABCDE"), {}, presets)
@@ -157,9 +152,8 @@ def test_remembered_voices_do_not_collide(tmp_path):
 TONE = 0.3 * np.sign(np.sin(2 * np.pi * 120 * np.arange(48000 * 2) / 48000)).astype(np.float32)
 
 
+# 同梱の声を手本にしたときだけ、正しく読めるモデル
 class OnlyBundledWorks(Fake):
-    """同梱の声を手本にしたときだけ、正しく読めるモデル。"""
-
     def synthesize(self, job, ref_wav, seed, prev=None):
         self.good = Path(ref_wav).suffix == ".flac"
         return TONE, 48000

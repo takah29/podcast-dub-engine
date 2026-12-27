@@ -1,5 +1,3 @@
-"""`dub` コマンド。"""
-
 from __future__ import annotations
 
 import argparse
@@ -15,7 +13,7 @@ EXIT_OK, EXIT_FAILED, EXIT_FALLBACK, EXIT_BUSY, EXIT_USAGE = 0, 1, 2, 3, 64
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
-        # argparse 既定の終了コード 2 は「標準音声で代替」と衝突するので変える
+        # 終了コード 2 は「標準音声で代替」に使う
         self.print_usage(sys.stderr)
         self.exit(EXIT_USAGE, f"{self.prog}: {message}\n")
 
@@ -74,7 +72,7 @@ def main(argv: list[str] | None = None) -> None:
 def run(argv: list[str] | None = None) -> int:
     ap = build_parser()
     a = ap.parse_args(argv)
-    # 重い処理の import は、--help / --version では行わない
+    # --help / --version を軽くするため、ここで import する
     from .config import load_config, load_selected, save_selected
     from .envs import EnvError, adapter_stages, setup_all
     from .fsutil import write_atomic
@@ -86,7 +84,7 @@ def run(argv: list[str] | None = None) -> int:
 
     signal.signal(signal.SIGTERM, on_term)
     if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(line_buffering=True)  # パイプ越しでも進捗をすぐ出す
+        sys.stdout.reconfigure(line_buffering=True)
     try:
         if a.cmd == "setup":
             known = adapter_stages()
@@ -98,19 +96,19 @@ def run(argv: list[str] | None = None) -> int:
             with run_lock(wait=True):
                 selected = load_selected() | chosen
                 setup_all(load_config(a.config, selected), models=not a.no_models)
-                if chosen:  # 揃ってから切り替える。失敗したら、前の選択のまま
+                if chosen:
                     save_selected(selected)
             return EXIT_OK
         config = load_config(a.config)
 
         if a.cmd == "translate-text":
-            Texts.load(a.input)  # 形の誤りは、モデルを読み込む前に知らせる
+            Texts.load(a.input)
             with run_lock(wait=a.wait), tempfile.TemporaryDirectory(prefix="dub-text-") as tmp:
                 work = Path(tmp)
                 done = work / TEXT.outputs[0]
 
                 def log(line: str) -> None:
-                    if done.exists():  # 1件ごとに、訳し終えた分を渡す
+                    if done.exists():  # 1件ごとに渡す
                         write_atomic(a.output, done.read_bytes())
                     print(line)
 
@@ -124,7 +122,7 @@ def run(argv: list[str] | None = None) -> int:
                 ap.error(f"未知のステージ: {n}({', '.join(STAGE_NAMES)})")
         meta = Meta.load(a.meta) if a.meta else Meta()
         if meta.transcript_path and a.meta:
-            # meta ファイルからの相対パスを許す
+            # meta ファイルからの相対パス
             meta.transcript_path = str((a.meta.resolve().parent / meta.transcript_path).resolve())
         if a.keep_jingles:
             config.stages["assemble"].params["keep_jingles"] = True

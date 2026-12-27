@@ -1,4 +1,4 @@
-"""Claude API(任意)。認証は環境変数か `ant auth login` を SDK が自動で使う。"""
+# 認証は、環境変数か `ant auth login` を SDK が使う
 
 import anthropic
 from dub_core.stage_api import StageContext
@@ -29,14 +29,13 @@ class AdapterImpl(TranslateAdapter):
         with self.client.beta.messages.stream(
             model=self.p["model"],
             max_tokens=self.p["max_tokens"],
-            # 指示は毎回同じなのでキャッシュする
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
             messages=[{"role": "user", "content": user}],
             output_config={
                 "effort": self.p["effort"],
                 "format": {"type": "json_schema", "schema": schema},
             },
-            # 安全分類器が誤って止めたときは、別のモデルで続ける
+            # 安全分類器に止められたら、別のモデルで続ける
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
         ) as s:

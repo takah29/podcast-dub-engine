@@ -1,5 +1,3 @@
-"""ステージの実行・スキップ判定・manifest の記録・同時実行の防止。"""
-
 from __future__ import annotations
 
 import contextlib
@@ -29,17 +27,16 @@ class StageError(RuntimeError):
 
 
 class StageCrashError(StageError):
-    """ステージのプロセスが、途中で落ちた。"""
+    pass
 
 
 class BusyError(RuntimeError):
     pass
 
 
+# 入出力は作業ディレクトリからの相対パス。末尾が `/` のものはディレクトリ全体
 @dataclass(frozen=True)
 class StageDef:
-    """入出力は作業ディレクトリからの相対パス。末尾が `/` のものはディレクトリ全体。"""
-
     name: str
     inputs: tuple[str, ...]
     outputs: tuple[str, ...]
@@ -65,14 +62,13 @@ STAGES: tuple[StageDef, ...] = (
         uses_meta=True,
     ),
 )
-# `dub translate-text` 用。translate の環境を借りる。1話の変換には含めない
+# `dub translate-text` 用。translate の環境を使う
 TEXT = StageDef("translate", (), ("texts.json",), uses_source=True)
 STAGE_NAMES = tuple(s.name for s in STAGES)
 
-# 途中まで作った分を使って続けられるステージ
+# 途中から続けられるステージ
 RESUMABLE = {"tts"}
-# GPU が使えなくなったエラー(cudaErrorInvalidDevice など)。原因は不明で、動かし直すと通る。
-# メモリ不足は、ステージの中で空けてやり直しているので含めない
+# GPU が使えなくなったエラー
 GPU_ERROR = re.compile(r"cudaError|CUDA error(?!: out of memory)")
 
 
@@ -81,9 +77,9 @@ def file_sha256(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+# GPU を使うジョブを1本に限る、ユーザー単位のロック
 @contextlib.contextmanager
 def run_lock(wait: bool = False):
-    """GPU を使うジョブを1本に限る、ユーザー単位のロック。プロセスが死ねば自動で外れる。"""
     path = lock_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+") as f:
@@ -146,13 +142,11 @@ class Runner:
         )
         return source, m
 
-    # ---- ハッシュ ----
-
+    # ステージの実装のハッシュ
     def _code_digest(self, stage: str, adapter: str) -> str:
-        """ステージの実装が変わったら作り直すためのハッシュ。"""
         h = hashlib.sha256()
         root = stage_dir(stage)
-        # 使わない adapter の変更では作り直さない。`_` で始まるものは adapter 間の共有部品
+        # 対象は、使う adapter と、`_` で始まる共有部品
         own = root / "adapters" / adapter
         files = [
             *root.glob("*.py"),
@@ -192,7 +186,7 @@ class Runner:
                 if not f.exists():
                     raise StageError(f"{sd.name}: 入力がありません: {f}(前のステージが未実行)")
                 parts[str(f.relative_to(self.workdir))] = file_sha256(f)
-        # 声の手本のように、設定に書いたファイルは、中身が変わったときも作り直す
+        # 設定に書いたファイルの中身
         for who, v in sorted((sc.params.get("voices") or {}).items()):
             if ref := (v or {}).get("ref"):
                 f = Path(ref).expanduser()
@@ -204,10 +198,8 @@ class Runner:
     def _outputs_exist(self, sd: StageDef) -> bool:
         return all((self.workdir / o).exists() for o in sd.outputs)
 
-    # ---- 実行 ----
-
+    # スキップしたら False
     def run_stage(self, name: str, force: bool = False) -> bool:
-        """1ステージを実行する。スキップしたら False。"""
         sd = next(s for s in STAGES if s.name == name)
         sc = self.config.stages[name]
         config_hash, input_hash = self._hashes(sd, sc)
@@ -253,16 +245,15 @@ class Runner:
         self.manifest.stages[name] = rec
         self.manifest.save(self.manifest_path)
 
+    # 途中から続けられるステージが GPU のエラーで止まったら、1回だけ続ける
     def _spawn_resuming(self, sd: StageDef, sc: StageConfig) -> tuple[StageResult, int | None]:
-        """ステージを動かす。途中から続けられるステージが GPU のエラーで止まったら、1回だけ続ける。"""
         try:
             return self._spawn(sd, sc)
         except StageCrashError:
             log = self.workdir / "logs" / f"{sd.name}.log"
             if sd.name not in RESUMABLE or not GPU_ERROR.search(log.read_text("utf-8")):
                 raise
-            log.replace(log.with_suffix(".1.log"))  # 原因を調べられるように残す
-        # 同じプロセスでは GPU の状態が戻らないことがあるので、新しいプロセスで続ける
+            log.replace(log.with_suffix(".1.log"))
         self.log(f"[{sd.name}] GPU のエラーで止まったので、続きからやり直します")
         result, peak = self._spawn(sd, sc)
         result.metrics["gpu_restarts"] = 1
@@ -307,7 +298,7 @@ class Runner:
                     stderr=subprocess.STDOUT,
                     text=True,
                     errors="replace",
-                    start_new_session=True,  # 中断時に子孫ごと止めて VRAM を確実に空ける
+                    start_new_session=True,  # 子孫ごと止められるようにする
                 )
                 mon = VramMonitor(proc.pid)
                 mon.start()
@@ -327,8 +318,8 @@ class Runner:
                 raise StageCrashError(f"{sd.name} が失敗しました (exit {code})。ログ: {log_path}")
             return StageResult.load(result_path), peak
 
+    # Texts の JSON を訳し、結果のファイルを返す
     def translate_text(self) -> Path:
-        """source(Texts の JSON)の文章を訳し、結果のファイルを返す。manifest には記録しない。"""
         sc = self.config.stages["translate"]
         params = sc.params if sc.adapter == "plamo" else {}
         self._spawn(TEXT, StageConfig(adapter="text", params=params))
@@ -336,8 +327,8 @@ class Runner:
             raise StageError("訳した文章がありません")
         return self.workdir / TEXT.outputs[0]
 
+    # 標準音声での代替があれば True
     def run_all(self, force: set[str] = frozenset()) -> bool:
-        """全ステージを順に実行する。標準音声での代替があれば True を返す。"""
         self.manifest.status = "running"
         for s in STAGES:
             self.run_stage(s.name, force=s.name in force)

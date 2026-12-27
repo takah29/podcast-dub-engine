@@ -10,7 +10,6 @@
 # torchaudio = { index = "pytorch" }
 # torchvision = { index = "pytorch" }
 # ///
-"""UTMOSv2 による自然性の MOS 予測(1〜5、大きいほど良い)。"""
 
 import json
 import sys

@@ -1,5 +1,3 @@
-"""翻訳ステージで、LLM が使える形で答えないときの動き。LLM は、決めた答えを返す偽物に替える。"""
-
 import importlib
 import json
 import re
@@ -35,8 +33,8 @@ def answer(*pairs):
     return json.dumps({"items": items}, ensure_ascii=False)
 
 
+# reply(渡された発話の id) が答えを決める。(訳, adapter, 渡した id の履歴)
 def run(common, reply, drafts, n=3):
-    """reply(渡された発話の id) が答えを決める。(訳, adapter, 渡した id の履歴)"""
     asked = []
 
     class Fake(common.TranslateAdapter):
@@ -67,7 +65,6 @@ def test_good_answers_are_asked_once(common):
 
 
 def test_mismatched_ids_are_asked_one_by_one(common):
-    """2発話をまとめて渡すと番号が合わないときは、1つずつ聞く。発話の数と番号は変わらない。"""
 
     def reply(ids):
         if len(ids) == 2:
@@ -94,7 +91,6 @@ def test_draft_is_used_when_one_utterance_still_fails(common):
 
 
 def test_no_draft_still_fails(common):
-    """下訳を作らない adapter では、訳の抜けた回を作らずに失敗させる。"""
     with pytest.raises(common.BadAnswerError, match="id が合いません"):
         run(common, lambda ids: answer(), {})
 
@@ -105,8 +101,8 @@ def test_logged_answers_are_capped(common):
     assert max(map(len, a.ctx.lines)) < common.MAX_LOGGED + 100
 
 
+# replies は、LLM の答えの順。(要点, 目次, adapter, 渡した文章)
 def outline(common, replies, texts, **params):
-    """訳 texts の要点と目次を作る。replies は、LLM の答えの順。(要点, 目次, adapter, 渡した文章)"""
     asked = []
 
     class Fake(common.TranslateAdapter):
@@ -141,7 +137,6 @@ def part(points, chapters):
 
 
 def test_outline_points_to_turns_that_are_read(common):
-    """読み上げない発話は渡さない。答えの行の番号は、発話の ID に直す。"""
     reply = part(
         [("素数の話。 [1, 0]", [1, 0]), ("ヴァオの考え。[0-1]", [1])],
         [(1, "後半"), (0, "前半"), (1, "重なり")],
@@ -177,7 +172,6 @@ def test_outline_failure_does_not_stop_the_episode(common):
 
 
 def test_names_are_read_from_the_spelling_alone(common, monkeypatch):
-    """人名は、名前だけを PLaMo に渡して決める。カタカナで返らないものは、下調べの表記のまま。"""
     monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(hf_hub_download=None))
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=None))
     plamo = importlib.import_module("adapters.plamo")
@@ -206,7 +200,7 @@ def test_names_are_read_from_the_spelling_alone(common, monkeypatch):
     a.persons = ["Orlun", "Halsen", "Torence Vao"]
     a._rename(speakers, terms, a._katakana(""))
     assert [s.name for s in speakers] == ["オルーン・テスクラ", "クウィックス", "司会"]
-    # 名だけのときは、姓名の表記から取る。姓名が分からなければ替えない。利用者の指定も替えない
+    # 名だけのものは、姓名の表記から取る
     assert terms == {
         "Orlun": "オルーン",
         "Halsen": "ハルスン",
@@ -218,7 +212,6 @@ def test_names_are_read_from_the_spelling_alone(common, monkeypatch):
 
 
 def test_a_role_is_not_a_name(common, tmp_path):
-    """名前の分からない話者に「司会者」と付けても、名前にしない。"""
     a = type("Fake", (common.TranslateAdapter,), {"start": None, "ask": None})({})
     a.ctx = Ctx()
     a.ctx.show_dir = tmp_path
