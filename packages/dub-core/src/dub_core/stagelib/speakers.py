@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 
 MAX_WEIGHT = 20.0  # 話者の平均をとるときの、1発話の重みの上限(秒)
@@ -26,6 +28,18 @@ def voice_groups(vectors: np.ndarray, similar: float) -> list[int]:
     return label.tolist()
 
 
+@dataclass(frozen=True)
+class Limits:
+    min_sec: float = 1.0
+    min_similar: float = 0.35
+    margin: float = 0.04
+    merge: float = 0.75
+    split: float = 0.35
+    split_sec: float = 4.0
+    group: float = 0.40
+    group_sec: float = 20.0
+
+
 # 発話ごとの話者を、声の近さで見直す。
 # - 1人の中に、近さが group を下回り、group_sec 以上話すまとまりがあれば、別の話者に分ける
 # - 別の話者の声に近い発話を、差の大きいものから1つずつ移す
@@ -35,102 +49,131 @@ def recheck_speakers(
     speakers: list[str],
     vectors: list[np.ndarray | None],
     seconds: list[float],
-    min_sec: float = 1.0,
-    min_similar: float = 0.35,
-    margin: float = 0.04,
-    merge: float = 0.75,
-    split: float = 0.35,
-    split_sec: float = 4.0,
-    group: float = 0.40,
-    group_sec: float = 20.0,
+    limits: Limits | None = None,
 ) -> list[str]:
-    spk = list(speakers)
-    ok = [i for i, v in enumerate(vectors) if v is not None and seconds[i] >= min_sec]
-    weight = [min(s, MAX_WEIGHT) for s in seconds]
+    r = _Recheck(speakers, vectors, seconds, limits or Limits())
+    r.move_closer()
+    for who in sorted(set(r.spk)):
+        r.split_groups(who)
+    r.move_closer()
+    r.split_strangers()
+    r.merge_same()
+    return r.spk
 
-    def mean(who: str, without: int | None = None) -> np.ndarray | None:
-        vs = [vectors[i] * weight[i] for i in ok if spk[i] == who and i != without]
+
+class _Recheck:
+    def __init__(
+        self,
+        speakers: list[str],
+        vectors: list[np.ndarray | None],
+        seconds: list[float],
+        limits: Limits,
+    ):
+        self.spk, self.vectors, self.seconds, self.lim = list(speakers), vectors, seconds, limits
+        self.given = list(speakers)
+        # 声を比べられる発話
+        self.ok = [
+            i for i, v in enumerate(vectors) if v is not None and seconds[i] >= limits.min_sec
+        ]
+
+    # 発話の声の、長さで重みを付けた平均
+    def center(self, idx: list[int]) -> np.ndarray | None:
+        vs = [self.vectors[i] * min(self.seconds[i], MAX_WEIGHT) for i in idx]
         return _unit(np.sum(vs, axis=0)) if vs else None
 
-    def settle() -> None:
-        for _ in range(len(ok)):
-            means = {s: m for s in set(spk) if (m := mean(s)) is not None}
-            best: tuple[float, int, str] | None = None
-            for i in ok:
-                own = mean(spk[i], without=i)
-                if own is None:
-                    continue
-                here = float(vectors[i] @ own)
-                for s, m in means.items():
-                    there = float(vectors[i] @ m)
-                    gain = there - here
-                    if (
-                        s != spk[i]
-                        and there >= min_similar
-                        and gain >= margin
-                        and (best is None or gain > best[0])
-                    ):
-                        best = (gain, i, s)
-            if best is None:
-                break
-            spk[best[1]] = best[2]
+    def mean(self, who: str, without: int | None = None) -> np.ndarray | None:
+        return self.center([i for i in self.ok if self.spk[i] == who and i != without])
 
-    def new_name() -> str:
-        used = {int(s[1:]) for s in [*speakers, *spk] if s[1:].isdigit()}
+    def means(self) -> dict[str, np.ndarray]:
+        return {s: m for s in sorted(set(self.spk)) if (m := self.mean(s)) is not None}
+
+    def total(self, idx: list[int]) -> float:
+        return sum(self.seconds[i] for i in idx)
+
+    def new_name(self) -> str:
+        used = (int(s[1:]) for s in [*self.given, *self.spk] if s[1:].isdigit())
         return f"S{max(used, default=0) + 1}"
 
-    def split_groups(who: str) -> None:
-        long = [i for i in ok if spk[i] == who and seconds[i] >= split_sec]
-        if len(long) < 2:
-            return
-        groups: dict[int, list[int]] = {}
-        for i, g in zip(
-            long, voice_groups(np.array([vectors[i] for i in long]), group), strict=True
-        ):
-            groups.setdefault(g, []).append(i)
-        people = [g for g in groups.values() if sum(seconds[i] for i in g) >= group_sec]
+    # 別の話者の声に近い発話を、差の大きいものから移す
+    def move_closer(self) -> None:
+        for _ in self.ok:
+            best = self._best_move()
+            if best is None:
+                break
+            i, who = best
+            self.spk[i] = who
+
+    def _best_move(self) -> tuple[int, str] | None:
+        means, top, best = self.means(), 0.0, None
+        for i in self.ok:
+            own = self.mean(self.spk[i], without=i)
+            if own is None:
+                continue
+            here = float(self.vectors[i] @ own)
+            for s, m in means.items():
+                there = float(self.vectors[i] @ m)
+                gain = there - here
+                if s == self.spk[i] or there < self.lim.min_similar or gain < self.lim.margin:
+                    continue
+                if best is None or gain > top:
+                    top, best = gain, (i, s)
+        return best
+
+    # 1人にまとめられた、よく話す複数の人を分ける
+    def split_groups(self, who: str) -> None:
+        people = self._people(who)
         if len(people) < 2:
             return
-        people.sort(key=lambda g: -sum(seconds[i] for i in g))
-        centers = [_unit(np.sum([vectors[i] * weight[i] for i in g], axis=0)) for g in people]
+        centers = [self.center(g) for g in people]
         home = {i: n for n, g in enumerate(people) for i in g}
         names = [who]
-        for _ in people[1:]:
-            names.append(new_name())
-            spk[people[len(names) - 1][0]] = names[-1]
-        for i in [i for i, s in enumerate(spk) if s in names]:
+        for g in people[1:]:
+            names.append(self.new_name())
+            self.spk[g[0]] = names[-1]
+        for i in [i for i, s in enumerate(self.spk) if s in names]:
             if i in home:
                 n = home[i]
-            elif i in ok:
-                n = int(np.argmax([vectors[i] @ c for c in centers]))
+            elif i in self.ok:
+                n = int(np.argmax([self.vectors[i] @ c for c in centers]))
             else:  # 短くて比べられない発話は、時間の近い発話に合わせる
                 n = home[min(home, key=lambda j: abs(j - i))]
-            spk[i] = names[n]
+            self.spk[i] = names[n]
 
-    settle()
-    for who in sorted(set(spk)):
-        split_groups(who)
-    settle()
-    for _ in range(len(ok)):
-        means = {s: m for s in set(spk) if (m := mean(s)) is not None}
-        far = []
-        for i in ok:
-            own = mean(spk[i], without=i)
-            if own is None or seconds[i] < split_sec:
-                continue
-            near = [float(vectors[i] @ m) for s, m in means.items() if s != spk[i]]
-            far.append((max([float(vectors[i] @ own), *near]), i))
-        if not far or min(far)[0] >= split:
-            break
-        spk[min(far)[1]] = new_name()
-        settle()
+    # 1人の発話を声でまとめ、group_sec 以上話すまとまりを、長い順に返す
+    def _people(self, who: str) -> list[list[int]]:
+        long = [i for i in self.ok if self.spk[i] == who and self.seconds[i] >= self.lim.split_sec]
+        if len(long) < 2:
+            return []
+        groups: dict[int, list[int]] = {}
+        labels = voice_groups(np.array([self.vectors[i] for i in long]), self.lim.group)
+        for i, g in zip(long, labels, strict=True):
+            groups.setdefault(g, []).append(i)
+        people = [g for g in groups.values() if self.total(g) >= self.lim.group_sec]
+        return sorted(people, key=lambda g: -self.total(g))
 
-    while True:
-        means = {s: m for s in sorted(set(spk)) if (m := mean(s)) is not None}
-        near = [(float(means[a] @ means[b]), a, b) for a in means for b in means if a < b]
-        if not near or max(near)[0] < merge:
-            return spk
-        _, a, b = max(near)
-        size = {s: sum(sec for t, sec in zip(spk, seconds, strict=True) if t == s) for s in (a, b)}
-        keep, drop = (a, b) if size[a] >= size[b] else (b, a)
-        spk = [keep if s == drop else s for s in spk]
+    # どの話者とも離れた発話を、新しい話者にする
+    def split_strangers(self) -> None:
+        for _ in self.ok:
+            means, far = self.means(), []
+            for i in self.ok:
+                own = self.mean(self.spk[i], without=i)
+                if own is None or self.seconds[i] < self.lim.split_sec:
+                    continue
+                others = [m for s, m in means.items() if s != self.spk[i]]
+                far.append((max(float(self.vectors[i] @ m) for m in [own, *others]), i))
+            if not far or min(far)[0] >= self.lim.split:
+                break
+            self.spk[min(far)[1]] = self.new_name()
+            self.move_closer()
+
+    # 声の近い話者を、長く話す方にまとめる
+    def merge_same(self) -> None:
+        while True:
+            means = self.means()
+            near = [(float(means[a] @ means[b]), a, b) for a in means for b in means if a < b]
+            if not near or max(near)[0] < self.lim.merge:
+                return
+            _, a, b = max(near)
+            size = {s: self.total([i for i, t in enumerate(self.spk) if t == s]) for s in (a, b)}
+            keep, drop = (a, b) if size[a] >= size[b] else (b, a)
+            self.spk = [keep if s == drop else s for s in self.spk]

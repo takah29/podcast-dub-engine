@@ -1,5 +1,5 @@
 import numpy as np
-from dub_core.stagelib.speakers import recheck_speakers
+from dub_core.stagelib.speakers import Limits, recheck_speakers
 
 A, B = np.eye(64)[:2]
 
@@ -24,7 +24,7 @@ def test_single_short_or_unknown_voices_stay():
 
 def test_split_speaker_is_merged():
     vs = [voice(A, 1) for _ in range(4)] + [voice(B, 2)]
-    got = recheck_speakers(["S1", "S1", "S3", "S3", "S2"], vs, [9, 9, 5, 5, 5], margin=1)
+    got = recheck_speakers(["S1", "S1", "S3", "S3", "S2"], vs, [9, 9, 5, 5, 5], Limits(margin=1))
     assert got == ["S1", "S1", "S1", "S1", "S2"]
 
 
