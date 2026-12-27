@@ -4,6 +4,7 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -245,31 +246,36 @@ def load_translate():
         pkg = importlib.util.module_from_spec(spec)
         pkg.__path__ = [str(ROOT / "stages" / "translate" / "adapters")]
         sys.modules["tr_adapters"] = pkg
-    return importlib.import_module("tr_adapters._common")
+    return SimpleNamespace(
+        **{
+            x: importlib.import_module(f"tr_adapters._{x}")
+            for x in ("ads", "brief", "common", "llm")
+        }
+    )
 
 
 def test_terms_are_not_kept_for_later_episodes(tmp_path, monkeypatch):
     mod = load_translate()
-    base = mod.TranslateAdapter
+    base = mod.common.TranslateAdapter
     cls = type("T", (base,), {k: lambda *a, **k: None for k in base.__abstractmethods__})
     a = cls.__new__(cls)
-    a.p, a.ctx = dict(mod.COMMON_DEFAULTS), Ctx(tmp_path, tmp_path)
-    a._json = lambda *_a, **_k: {
+    a.p, a.ctx = dict(mod.common.COMMON_DEFAULTS), Ctx(tmp_path, tmp_path)
+    a.ask_json = lambda *_a, **_k: {
         "speakers": [{"speaker": "S1", "name": "Mark Hobel", "en": "Mark Hobel"}],
         "terms": [{"en": "Anthropocene", "ja": "人新世", "person": False, "heard": []}],
     }
     (tmp_path / "dict.yaml").write_text("Anthropocene: アントロポセン\n", "utf-8")
     turns = [Turn(id="u1", speaker="S1", start=0, end=1, text="the Anthropocene", words=[])]
-    assert a._brief(turns)[1] == {"Anthropocene": "人新世"}
+    assert mod.brief.make_brief(a, turns).terms == {"Anthropocene": "人新世"}
     assert [p.name for p in tmp_path.iterdir()] == ["dict.yaml"]
 
 
 def test_long_script_is_read_in_parts(tmp_path):
     mod = load_translate()
-    base = mod.TranslateAdapter
+    base = mod.common.TranslateAdapter
     cls = type("T", (base,), {k: lambda *a, **k: None for k in base.__abstractmethods__})
     a = cls.__new__(cls)
-    a.p, a.ctx = {**mod.COMMON_DEFAULTS, "script_chars": 1000}, Ctx(tmp_path, tmp_path)
+    a.p, a.ctx = {**mod.common.COMMON_DEFAULTS, "script_chars": 1000}, Ctx(tmp_path, tmp_path)
     turns = [
         Turn(
             id=f"u{i}",
@@ -288,13 +294,13 @@ def test_long_script_is_read_in_parts(tmp_path):
 
     def answer(system, user, schema, check, seed=0, **_k):
         asked.append(user)
-        if schema is mod.P.ADS_SCHEMA:
+        if schema is mod.ads.P.ADS_SCHEMA:
             rows = [r for r in user.splitlines() if "mattress" in r]
             ads = [{"first": int(r.split()[0]), "last": int(r.split()[0])} for r in rows]
             d = {"ads": [{**x, "what": "寝具"} for x in ads]}
             assert check(d) is None
             return d
-        if schema is mod.P.AD_CHECK_SCHEMA:
+        if schema is mod.ads.P.AD_CHECK_SCHEMA:
             body = user.split("調べる部分:")[1].split("直後:")[0]
             return {"why": "", "kind": "main" if "I bought" in body else "ad"}
         last = "Line 119" in user  # S2 の名前は、最後の部分で初めて分かる
@@ -316,8 +322,8 @@ def test_long_script_is_read_in_parts(tmp_path):
             "terms": [{"en": "AI", "ja": "エーアイ", "person": False, "heard": []}],
         }
 
-    a._json = answer
-    assert a._cut_ads(turns) == (["寝具"], {"u100": ["Buy a mattress."]})
+    a.ask_json = answer
+    assert mod.ads.cut_ads(a, turns) == (["寝具"], {"u100": ["Buy a mattress."]})
     assert turns[100].text == "Now back to us." and turns[99].text == "Line 99. Same."
     assert turns[60].text == "I bought a mattress. It was nice."  # 確かめで本編と分かり、残る
     ads = len(asked)
@@ -325,10 +331,10 @@ def test_long_script_is_read_in_parts(tmp_path):
     assert len(checks) == 2 * a.p["ad_checks"] and ads - len(checks) > 1
     assert "Line 99." in checks[-1] and "Line 101." in checks[-1]
     assert "スポンサーの目次" not in "".join(asked)  # 番組の紹介文は渡さない
-    speakers, terms = a._brief(turns)
+    brief = mod.brief.make_brief(a, turns)
     briefs = asked[ads:]
-    assert len(briefs) > 1 and terms == {"AI": "AI"}
-    assert [s.name for s in speakers] == ["先の名", "ゲスト"]
+    assert len(briefs) > 1 and brief.terms == {"AI": "AI"}
+    assert [s.name for s in brief.speakers] == ["先の名", "ゲスト"]
     assert "ここまでの話者" not in briefs[0] and "S1: 先の名" in briefs[1]
     body = "\n".join(briefs)
     assert all(body.count(f"Line {i}. ") == 1 for i in range(120) if i not in (60, 100))
@@ -357,7 +363,7 @@ def test_out_of_memory_is_retried(monkeypatch):
 
 
 def test_split_script_covers_every_line():
-    split = load_translate().split_script
+    split = load_translate().llm.split_script
     assert split([], 100) == [] and split(["a" * 50], 100) == [range(1)]
     for sizes in ([10] * 95, [300, 5, 5, 5], [5, 5, 300], list(range(1, 60))):
         parts = split(["a" * n for n in sizes], 100)

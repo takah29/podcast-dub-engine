@@ -6,15 +6,19 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from dub_core.schemas import Meta, SpeakerStyle, Turn
+from dub_core.schemas import Meta, SpeakerStyle, TranslationItem, Turn
 
 STAGE = Path(__file__).resolve().parent.parent / "stages" / "translate"
 
 
 @pytest.fixture
-def common(monkeypatch):
+def tr(monkeypatch):
     monkeypatch.syspath_prepend(str(STAGE))
-    yield importlib.import_module("adapters._common")
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(hf_hub_download=None))
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=None))
+    parts = ("ads", "brief", "common", "llm", "outline", "polish", "prompts", "review")
+    mods = {x: importlib.import_module(f"adapters._{x}") for x in parts}
+    yield SimpleNamespace(**mods, plamo=importlib.import_module("adapters.plamo"))
     for name in [m for m in sys.modules if m.split(".")[0] == "adapters"]:
         del sys.modules[name]
 
@@ -34,11 +38,11 @@ def answer(*pairs):
 
 
 # reply(渡された発話の id) が答えを決める。(訳, adapter, 渡した id の履歴)
-def run(common, reply, drafts, n=3):
+def run(tr, reply, drafts, n=3):
     asked = []
 
-    class Fake(common.TranslateAdapter):
-        DEFAULTS = common.COMMON_DEFAULTS
+    class Fake(tr.common.TranslateAdapter):
+        DEFAULTS = tr.common.COMMON_DEFAULTS
 
         def start(self, ctx):
             return "fake"
@@ -49,64 +53,64 @@ def run(common, reply, drafts, n=3):
             return reply(ids)
 
     a = Fake({})
-    a.ctx, a.repairs, a.unpolished = Ctx(), 0, 0
-    a.terms = {"HBM": "エイチビーエム"}
+    a.ctx = Ctx()
     turns = [
         Turn(id=f"u{i}", speaker="S1", start=i, end=i + 1, text=f"Line {'abc'[i]}.", words=[])
         for i in range(n)
     ]
-    return a.translate_all(turns, [], {}, drafts), a, asked
+    brief = tr.brief.Brief(terms={"HBM": "エイチビーエム"})
+    return tr.polish.translate_turns(a, turns, brief, drafts), a, asked
 
 
-def test_good_answers_are_asked_once(common):
-    done, a, asked = run(common, lambda ids: answer(*[(i, "はい。") for i in ids]), {})
+def test_good_answers_are_asked_once(tr):
+    done, a, asked = run(tr, lambda ids: answer(*[(i, "はい。") for i in ids]), {})
     assert asked == [["u0", "u1"], ["u2"]]
     assert list(done) == ["u0", "u1", "u2"] and a.unpolished == a.repairs == 0
 
 
-def test_mismatched_ids_are_asked_one_by_one(common):
+def test_mismatched_ids_are_asked_one_by_one(tr):
 
     def reply(ids):
         if len(ids) == 2:
             return answer(("u0", "まとめた訳。"))
         return answer((ids[0], f"{ids[0][1]}番の訳"))
 
-    done, a, asked = run(common, reply, {"u0": "下訳0", "u1": "下訳1", "u2": "下訳2"})
+    done, a, asked = run(tr, reply, {"u0": "下訳0", "u1": "下訳1", "u2": "下訳2"})
     assert asked == [["u0", "u1"]] * 3 + [["u0"], ["u1"], ["u2"]]
     assert [done[k].ja for k in ("u0", "u1", "u2")] == ["0番の訳。", "1番の訳。", "2番の訳。"]
     assert a.unpolished == 0
     assert sum("使えなかった答え" in x and "まとめた訳" in x for x in a.ctx.lines) == 3
 
 
-def test_draft_is_used_when_one_utterance_still_fails(common):
+def test_draft_is_used_when_one_utterance_still_fails(tr):
     def reply(ids):
         if "u1" in ids:
             return answer(("u1", "前半"), ("u1", "後半"))
         return answer((ids[0], "訳。"))
 
-    done, a, _ = run(common, reply, {"u0": "x", "u1": "HBM の話", "u2": "x"})
+    done, a, _ = run(tr, reply, {"u0": "x", "u1": "HBM の話", "u2": "x"})
     assert done["u0"].ja == done["u2"].ja == "訳。"
     assert re.fullmatch(r"エイチビーエム ?の話。", done["u1"].ja)  # 用語の表記と句点は整える
     assert not done["u1"].skip and a.unpolished == 1
 
 
-def test_no_draft_still_fails(common):
-    with pytest.raises(common.BadAnswerError, match="id が合いません"):
-        run(common, lambda ids: answer(), {})
+def test_no_draft_still_fails(tr):
+    with pytest.raises(tr.llm.BadAnswerError, match="id が合いません"):
+        run(tr, lambda ids: answer(), {})
 
 
-def test_logged_answers_are_capped(common):
+def test_logged_answers_are_capped(tr):
     long = "あ" * 9000
-    _, a, _ = run(common, lambda ids: answer(("u9", long)), {f"u{i}": "下訳" for i in range(3)})
-    assert max(map(len, a.ctx.lines)) < common.MAX_LOGGED + 100
+    _, a, _ = run(tr, lambda ids: answer(("u9", long)), {f"u{i}": "下訳" for i in range(3)})
+    assert max(map(len, a.ctx.lines)) < tr.llm.MAX_LOGGED + 100
 
 
 # replies は、LLM の答えの順。(要点, 目次, adapter, 渡した文章)
-def outline(common, replies, texts, **params):
+def outline(tr, replies, texts, **params):
     asked = []
 
-    class Fake(common.TranslateAdapter):
-        DEFAULTS = common.COMMON_DEFAULTS
+    class Fake(tr.common.TranslateAdapter):
+        DEFAULTS = tr.common.COMMON_DEFAULTS
 
         def start(self, ctx):
             return "fake"
@@ -116,16 +120,17 @@ def outline(common, replies, texts, **params):
             return json.dumps(replies[len(asked) - 1], ensure_ascii=False)
 
     a = Fake(params)
-    a.ctx, a.repairs = Ctx(), 0
+    a.ctx = Ctx()
     turns = [
         Turn(id=f"u{i}", speaker="S1", start=i * 60, end=i * 60 + 60, text="x", words=[])
         for i in range(len(texts))
     ]
     done = {
-        t.id: common.TranslationItem(id=t.id, ja=x, skip=not x)
-        for t, x in zip(turns, texts, strict=True)
+        t.id: TranslationItem(id=t.id, ja=x, skip=not x) for t, x in zip(turns, texts, strict=True)
     }
-    points, chapters = a._outline(turns, done, [common.SpeakerStyle(speaker="S1", name="ヴァオ")])
+    points, chapters = tr.outline.make_outline(
+        a, turns, done, [SpeakerStyle(speaker="S1", name="ヴァオ")]
+    )
     return points, chapters, a, asked
 
 
@@ -136,12 +141,12 @@ def part(points, chapters):
     }
 
 
-def test_outline_points_to_turns_that_are_read(common):
+def test_outline_points_to_turns_that_are_read(tr):
     reply = part(
         [("素数の話。 [1, 0]", [1, 0]), ("ヴァオの考え。[0-1]", [1])],
         [(1, "後半"), (0, "前半"), (1, "重なり")],
     )
-    points, chapters, _, asked = outline(common, [reply], ["あ", "", "い"])
+    points, chapters, _, asked = outline(tr, [reply], ["あ", "", "い"])
     assert "[0] ヴァオ: あ\n[1] ヴァオ: い\n" in asked[0]
     assert [(p.text, p.ids) for p in points] == [
         ("素数の話。", ["u0", "u2"]),
@@ -150,31 +155,26 @@ def test_outline_points_to_turns_that_are_read(common):
     assert [(c.id, c.title) for c in chapters] == [("u0", "前半"), ("u2", "後半")]
 
 
-def test_outline_of_a_long_script_is_made_in_parts(common):
+def test_outline_of_a_long_script_is_made_in_parts(tr):
     replies = [
         part([("A", [0]), ("B", [1])], [(0, "一")]),
         part([("C", [2]), ("D", [3])], [(2, "二")]),
         {"pick": [3, 0, 9]},
     ]
-    points, chapters, _, asked = outline(
-        common, replies, ["あ" * 40] * 4, outline_chars=100, points=2
-    )
+    points, chapters, _, asked = outline(tr, replies, ["あ" * 40] * 4, outline_chars=100, points=2)
     assert len(asked) == 3 and "[2]" not in asked[0]
     assert [p.text for p in points] == ["A", "D"]
     assert [c.id for c in chapters] == ["u0", "u2"]
 
 
-def test_outline_failure_does_not_stop_the_episode(common):
+def test_outline_failure_does_not_stop_the_episode(tr):
     bad = part([("A", [5])], [(0, "一")])  # 台本に無い行
-    points, chapters, a, asked = outline(common, [bad] * 3, ["あ"])
+    points, chapters, a, asked = outline(tr, [bad] * 3, ["あ"])
     assert points == chapters == [] and len(asked) == 3
     assert any("要点と目次を省略" in x for x in a.ctx.lines)
 
 
-def test_names_are_read_from_the_spelling_alone(common, monkeypatch):
-    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(hf_hub_download=None))
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=None))
-    plamo = importlib.import_module("adapters.plamo")
+def test_names_are_read_from_the_spelling_alone(tr):
     kana = {
         "Orlun Teskra": "オルーン・テスクラ",
         "Orlun": "オルン",
@@ -182,42 +182,60 @@ def test_names_are_read_from_the_spelling_alone(common, monkeypatch):
         "Jane Qwyx": "Jane Qwyx",
         "Torence Vao": "トレンス・ヴァオ",
     }
-    a = plamo.AdapterImpl({})
+    a = tr.plamo.AdapterImpl({})
     a.ctx = Ctx()
-    a.ctx.meta = Meta(glossary={"Torence Vao": "トレンス・ヴァウ"})
     a._complete = lambda url, prompt: next(ja for en, ja in kana.items() if f">{en}<" in prompt)
-    speakers = [
-        SpeakerStyle(speaker=s, name=n)
-        for s, n in (("S1", "オルアン・テスクラ"), ("S2", "クウィックス"), ("S3", "司会"))
-    ]
-    terms = {
-        "Orlun": "オルアン",
-        "Halsen": "ハルスン",
-        "Torence Vao": "トレンス・ヴァウ",
-        "Teskra's theorem": "定理",
-    }
-    a.english = {"S1": "Orlun Teskra", "S2": "Jane Qwyx"}
-    a.persons = ["Orlun", "Halsen", "Torence Vao"]
-    a._rename(speakers, terms, a._katakana(""))
-    assert [s.name for s in speakers] == ["オルーン・テスクラ", "クウィックス", "司会"]
-    # 名だけのものは、姓名の表記から取る
-    assert terms == {
-        "Orlun": "オルーン",
-        "Halsen": "ハルスン",
+    brief = tr.brief.Brief(
+        english={"S1": "Orlun Teskra", "S2": "Jane Qwyx"},
+        persons=["Orlun", "Halsen", "Torence Vao"],
+    )
+    # 名だけのものは、姓名の表記から取る。姓名が無ければ決めない
+    assert a._katakana("", brief) == {
         "Orlun Teskra": "オルーン・テスクラ",
-        "Torence Vao": "トレンス・ヴァウ",
-        "Teskra's theorem": "定理",
+        "Orlun": "オルーン",
+        "Torence Vao": "トレンス・ヴァオ",
     }
-    assert a.people == [s.name for s in speakers] and "オルーン" in a.names
 
 
-def test_a_role_is_not_a_name(common, tmp_path):
-    a = type("Fake", (common.TranslateAdapter,), {"start": None, "ask": None})({})
+def test_rename_changes_speakers_and_terms(tr):
+    brief = tr.brief.Brief(
+        speakers=[
+            SpeakerStyle(speaker="S1", name="オルアン・テスクラ"),
+            SpeakerStyle(speaker="S2", name="クウィックス"),
+        ],
+        terms={"Orlun": "オルアン", "Teskra's theorem": "定理"},
+        english={"S1": "Orlun Teskra", "S2": "Jane Qwyx"},
+    )
+    brief.rename({"Orlun Teskra": "オルーン・テスクラ", "Orlun": "オルーン", "AI": "x"})
+    assert [s.name for s in brief.speakers] == ["オルーン・テスクラ", "クウィックス"]
+    assert brief.terms == {
+        "Orlun": "オルーン",
+        "Teskra's theorem": "定理",
+        "Orlun Teskra": "オルーン・テスクラ",
+    }
+
+
+def test_brief_tidies_names_and_symbols(tr):
+    brief = tr.brief.Brief(
+        speakers=[
+            SpeakerStyle(speaker="S1", name="メガン・ハッカーティ", role="司会", tone="丁寧に。")
+        ],
+        terms={"HBM": "エイチビーエム"},
+    )
+    assert brief.tidy(" メーガン・ハッカーティです ") == "メガン・ハッカーティです。"
+    assert brief.tidy("") == ""
+    text = brief.text(Meta(show="番組", title="回"))
+    assert "番組 回" in text and "- S1: メガン・ハッカーティ、司会。" in text
+    assert text.endswith("- HBM → エイチビーエム")
+
+
+def test_a_role_is_not_a_name(tr, tmp_path):
+    a = type("Fake", (tr.common.TranslateAdapter,), {"start": None, "ask": None})({})
     a.ctx = Ctx()
     a.ctx.show_dir = tmp_path
     a.p = {"script_chars": 1000}
     who = {"role": "司会", "tone": ""}
-    a._json = lambda *_: {
+    a.ask_json = lambda *_: {
         "speakers": [
             {"speaker": "S1", "name": "司会者", "en": "", **who},
             {"speaker": "S2", "name": "サラ・ヴオ", "en": "Sarah Vuo", **who},
@@ -227,6 +245,86 @@ def test_a_role_is_not_a_name(common, tmp_path):
     turns = [
         Turn(id=f"u{i}", speaker=f"S{i}", start=i, end=i + 1, text="Hi.", words=[]) for i in (1, 2)
     ]
-    speakers, _ = a._brief(turns)
-    assert [s.name for s in speakers] == ["", "サラ・ヴオ"]
-    assert a.english == {"S2": "Sarah Vuo"} and a.persons == ["Sarah Vuo"]
+    brief = tr.brief.make_brief(a, turns)
+    assert [s.name for s in brief.speakers] == ["", "サラ・ヴオ"]
+    assert brief.english == {"S2": "Sarah Vuo"} and brief.persons == ["Sarah Vuo"]
+
+
+# passes: 見直しの回ごとの案(発話の id → 訳)。wins に入れた案だけが、審査で選ばれる
+def reviewed(tr, texts, passes, wins):
+    judged = []
+
+    class Fake(tr.common.TranslateAdapter):
+        DEFAULTS = tr.common.COMMON_DEFAULTS
+
+        def start(self, ctx):
+            return "fake"
+
+        def ask(self, system, user, schema, seed, steady=False):
+            if system == tr.prompts.JUDGE_SYSTEM:
+                a, b = re.search(r"  A: (.*)\n  B: (.*)", user).groups()
+                k = schema["properties"]["items"]["items"]["properties"]["id"]["enum"][0]
+                judged.append((k, a, b))
+                better = "A" if a in wins else "B" if b in wins else "same"
+                return json.dumps({"items": [{"id": k, "why": "", "better": better}]})
+            ids = schema["properties"]["fixes"]["items"]["properties"]["id"]["enum"]
+            fixes = passes[seed // 10]
+            return json.dumps(
+                {"fixes": [{"id": k, "problem": "p", "ja": fixes[k]} for k in ids if k in fixes]}
+            )
+
+    a = Fake({"review_passes": len(passes)})
+    a.ctx = Ctx()
+    turns = [
+        Turn(id=k, speaker="S1", start=i, end=i + 1, text="x", words=[])
+        for i, k in enumerate(texts)
+    ]
+    done = {k: TranslationItem(id=k, ja=ja) for k, ja in texts.items()}
+    n = tr.review.review(a, turns, done, tr.brief.Brief())
+    return n, {k: i.ja for k, i in done.items()}, judged
+
+
+def test_review_takes_only_plans_that_win_in_both_orders(tr):
+    texts = {"u0": "赤い。", "u1": "青い。"}
+    passes = [{"u0": "赤だ。", "u1": "青だ。"}]
+    n, done, judged = reviewed(tr, texts, passes, {"赤だ。"})
+    assert n == 1 and done == {"u0": "赤だ。", "u1": "青い。"}
+    assert judged == [
+        ("u0", "赤だ。", "赤い。"),
+        ("u0", "赤い。", "赤だ。"),
+        ("u1", "青だ。", "青い。"),
+    ]
+
+
+def test_review_does_not_judge_the_same_plan_twice(tr):
+    texts = {"u0": "赤い。", "u1": "青い。"}
+    passes = [{"u0": "赤だ。", "u1": "青だ。"}, {"u0": "朱だ。", "u1": "青だ。"}]
+    n, done, judged = reviewed(tr, texts, passes, {"赤だ。", "朱だ。"})
+    assert n == 1 and done["u0"] == "赤だ。"
+    assert [k for k, *_ in judged] == ["u0", "u0", "u1"]
+
+
+@pytest.mark.parametrize("plan", ["人になった。", "3人。ケンが来た。", "3人、ケン・リーがが来た。"])
+def test_broken_plans_are_not_judged(tr, plan):
+    n, _, judged = reviewed(tr, {"u0": "3人、ケン・リーが来た。"}, [{"u0": plan}], {plan})
+    assert n == 0 and not judged
+
+
+def test_proofread_keeps_the_text_when_the_answer_is_broken(tr):
+    class Fake(tr.common.TranslateAdapter):
+        DEFAULTS = tr.common.COMMON_DEFAULTS
+
+        def start(self, ctx):
+            return "fake"
+
+        def ask(self, system, user, schema, seed, steady=False):
+            return '{"text": "はるかに安く済みます。"}' if "はるかに" in user else "{"
+
+    a = Fake({})
+    a.ctx = Ctx()
+    texts = {"u0": "はるかに安くを済みます。", "u1": "そのまま。"}
+    done = {k: TranslationItem(id=k, ja=ja) for k, ja in texts.items()}
+    done["u2"] = TranslationItem(id="u2", skip=True)
+    tr.review.proofread(a, done)
+    assert done["u0"].ja == "はるかに安く済みます。"
+    assert done["u1"].ja == "そのまま。" and done["u2"].skip

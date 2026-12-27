@@ -5,10 +5,12 @@ import json
 import re
 import urllib.request
 
-from dub_core.schemas import SpeakerStyle, TranslationItem, Turn
+from dub_core.schemas import TranslationItem, Turn
 from dub_core.stagelib.jatext import finish, spoken_form
 from huggingface_hub import hf_hub_download
 
+from ._brief import Brief
+from ._polish import Done, translate_turns
 from .llama_cpp import AdapterImpl as LlamaCpp
 from .llama_cpp import LlamaServer
 
@@ -63,34 +65,29 @@ class AdapterImpl(LlamaCpp):
         how = "下調べと仕上げ" if self.p["polish"] else "下調べ"
         return f"{self.p['plamo_repo']}/{self.p['plamo_file']} + {started}({how})"
 
-    def translate_all(
-        self,
-        todo: list[Turn],
-        speakers: list[SpeakerStyle],
-        terms: dict[str, str],
-        drafts: dict[str, str] | None = None,
-    ) -> dict[str, TranslationItem]:
+    def translate_all(self, turns: list[Turn], brief: Brief) -> Done:
         self.stop()
         p = self.p
         server = LlamaServer(
             self.ctx, p["plamo_repo"], p["plamo_file"], p["plamo_ctx"], p["plamo_args"]
         )
         try:
-            self._rename(speakers, terms, self._katakana(server.url))
-            drafts = self._drafts(server.url, todo, speakers, terms)
+            # 利用者の指定が優先
+            brief.rename({**self._katakana(server.url, brief), **self.ctx.meta.glossary})
+            drafts = self._drafts(server.url, turns, brief)
         finally:
             server.stop()
         self.start(self.ctx)
         if p["polish"]:
-            return super().translate_all(todo, speakers, terms, drafts)
+            return translate_turns(self, turns, brief, drafts)
         return {
-            k: TranslationItem(id=k, ja=finish(spoken_form(v, terms)), skip=False)
+            k: TranslationItem(id=k, ja=finish(spoken_form(v, brief.terms)), skip=False)
             for k, v in drafts.items()
         }
 
     # 人名のカタカナ。名前だけを訳させ、同じ綴りなら同じ表記にする
-    def _katakana(self, url) -> dict[str, str]:
-        names = dict.fromkeys([*self.english.values(), *self.persons])
+    def _katakana(self, url: str, brief: Brief) -> dict[str, str]:
+        names = dict.fromkeys([*brief.english.values(), *brief.persons])
         got = {
             en: self._complete(url, build_prompt(en, [], "", {}, self.p["form"]))
             for en in names
@@ -104,23 +101,25 @@ class AdapterImpl(LlamaCpp):
         self.ctx.log("人名の表記: " + "、".join(f"{en} → {ja}" for en, ja in got.items()))
         return got
 
-    def _drafts(self, url, todo, speakers, terms) -> dict[str, str]:
+    def _drafts(self, url: str, turns: list[Turn], brief: Brief) -> dict[str, str]:
         m = self.ctx.meta
-        who = "、".join(f"{s.name}({s.role})" if s.role else s.name for s in speakers if s.name)
+        who = "、".join(
+            f"{s.name}({s.role})" if s.role else s.name for s in brief.speakers if s.name
+        )
         context = "ポッドキャストの会話。" + " ".join(x for x in (m.show, m.title) if x)
         context += f" 出演: {who}" if who else ""
         out: dict[str, str] = {}
-        for i, t in enumerate(todo):
-            past = todo[max(0, i - self.p["context_turns"]) : i]
-            glossary = {k: v for k, v in terms.items() if k.lower() in t.text.lower()}
+        for i, t in enumerate(turns):
+            past = turns[max(0, i - self.p["context_turns"]) : i]
+            glossary = {k: v for k, v in brief.terms.items() if k.lower() in t.text.lower()}
             prompt = build_prompt(
                 t.text, [(x.text, out[x.id]) for x in past], context, glossary, self.p["form"]
             )
             out[t.id] = self._complete(url, prompt)
             if not out[t.id]:
                 raise RuntimeError(f"PLaMo の訳が空です: {t.id}")
-            if (i + 1) % 10 == 0 or i + 1 == len(todo):
-                self.ctx.log(f"下訳 {i + 1}/{len(todo)} 発話")
+            if (i + 1) % 10 == 0 or i + 1 == len(turns):
+                self.ctx.log(f"下訳 {i + 1}/{len(turns)} 発話")
         return out
 
     def _complete(self, url: str, prompt: str) -> str:
