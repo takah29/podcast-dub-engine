@@ -102,6 +102,8 @@ class TranslateAdapter(Adapter):
     terms: dict[str, str] = {}  # 用語と、決めた表記
     names: list[str] = []  # 表記をそろえる名前
     people: list[str] = []  # 話者の名前
+    english: dict[str, str] = {}  # 話者のID → 名前の英語の綴り
+    persons: list[str] = []  # 用語のうち、人の名前(英語の綴り)
     workers = 1  # 同時に問い合わせる数
 
     @abstractmethod
@@ -147,9 +149,7 @@ class TranslateAdapter(Adapter):
             ads, cuts = self._cut_ads(todo)
             todo = [t for t in todo if t.text]
             speakers, terms = self._brief(todo)
-            self.terms = terms
-            self.people = [s.name for s in speakers]
-            self.names = [*self.people, *terms.values()]
+            self._settle(speakers, terms)
             done = self.translate_all(todo, speakers, terms)
             if self.p["review"]:
                 self._review(todo, done, self._brief_text(speakers, terms))
@@ -318,8 +318,12 @@ class TranslateAdapter(Adapter):
             text = "\n".join(lines[part.start : part.stop])
             user = P.BRIEF_USER.format(info=self._info(), known=known, script=text)
             got = self._json(P.BRIEF_SYSTEM, user, P.BRIEF_SCHEMA, lambda d: None)
+            for s in got["speakers"]:
+                if not s["en"].strip():  # 「司会者」のような、役割だけのもの
+                    s["name"] = ""
             d = merge_briefs(d, got)
         ids = list(dict.fromkeys(t.speaker for t in turns))
+        english = {s["speaker"]: s.pop("en").strip() for s in d["speakers"]}
         got = {s["speaker"]: SpeakerStyle(**s) for s in d["speakers"]}
         speakers = [got.get(i) or SpeakerStyle(speaker=i) for i in ids]
         for s in speakers:
@@ -331,8 +335,27 @@ class TranslateAdapter(Adapter):
             t.text = fix_names(t.text, fixes)
         for was, now in fixes.items():
             self.ctx.log(f"名前の綴りを修正: {was} → {now}")
+        self.english = {k: fix_names(en, fixes) for k, en in english.items() if en}
+        self.persons = [t["en"] for t in d["terms"] if t["person"] and t["en"] in new]
         # 用語は回ごとに決め直す。覚えておくと、一度の間違いがその後の回すべてに残る
         return speakers, {**{en: short_term(en, ja) for en, ja in new.items()}, **m.glossary}
+
+    def _settle(self, speakers: list[SpeakerStyle], terms: dict[str, str]) -> None:
+        """訳の中でそろえる表記を決める。"""
+        self.terms = terms
+        self.people = [s.name for s in speakers]
+        self.names = [*self.people, *terms.values()]
+
+    def _rename(
+        self, speakers: list[SpeakerStyle], terms: dict[str, str], ja: dict[str, str]
+    ) -> None:
+        """人名の表記を ja(英語の綴り → カタカナ)に替える。利用者が指定した表記は替えない。"""
+        ja = {**ja, **self.ctx.meta.glossary}
+        for s in speakers:
+            s.name = ja.get(self.english.get(s.speaker, ""), s.name)
+        # 話者の名前は、用語に挙がっていないことがある。本文で呼ばれたときも、同じ表記にする
+        terms |= {en: ja[en] for en in [*self.english.values(), *terms] if en in ja}
+        self._settle(speakers, terms)
 
     def _brief_text(self, speakers: list[SpeakerStyle], terms: dict[str, str]) -> str:
         m = self.ctx.meta

@@ -6,6 +6,7 @@ VRAM に同時には載らないので、2つのモデルを順番に動かす�
 """
 
 import json
+import re
 import urllib.request
 
 from dub_core.schemas import SpeakerStyle, TranslationItem, Turn
@@ -35,6 +36,16 @@ def build_prompt(
         out += "<|plamo:tag|>glossary" + "".join(pairs)
     attrs = {"form": form} if form else {}
     return out + _tag("input", text, lang="en") + _tag("output", lang="ja", **attrs)
+
+
+def name_parts(names: dict[str, str]) -> dict[str, str]:
+    """「Orlun Teskra → オルーン・テスクラ」から、名と姓だけの表記も作る。"""
+    out: dict[str, str] = {}
+    for en, ja in names.items():
+        words, kana = en.split(), ja.split("・")
+        if len(words) == len(kana) > 1:
+            out = dict(zip(words, kana, strict=True)) | out  # 同じ名の人がいれば、先の人に合わせる
+    return out
 
 
 class AdapterImpl(LlamaCpp):
@@ -69,6 +80,7 @@ class AdapterImpl(LlamaCpp):
             self.ctx, p["plamo_repo"], p["plamo_file"], p["plamo_ctx"], p["plamo_args"]
         )
         try:
+            self._rename(speakers, terms, self._katakana(server.url))
             drafts = self._drafts(server.url, todo, speakers, terms)
         finally:
             server.stop()
@@ -79,6 +91,25 @@ class AdapterImpl(LlamaCpp):
             k: TranslationItem(id=k, ja=finish(spoken_form(v, terms)), skip=False)
             for k, v in drafts.items()
         }
+
+    def _katakana(self, url) -> dict[str, str]:
+        """人名のカタカナ。名前だけを訳させるので、同じ綴りなら、どの回でも同じ表記になる。
+
+        下調べの LLM は、同じ名前でも回によって違う表記にする。文の中で訳させても、文によって変わる。
+        """
+        names = dict.fromkeys([*self.english.values(), *self.persons])
+        got = {
+            en: self._complete(url, build_prompt(en, [], "", {}, self.p["form"]))
+            for en in names
+            if " " in en
+        }
+        # 英字のまま、または漢字で返ったときは、下調べの表記を使う
+        got = {en: ja for en, ja in got.items() if re.fullmatch(r"[ァ-ヶー]+(?:・[ァ-ヶー]+)*", ja)}
+        # 1語だけでは誰のことか分からず、外しやすい(Halsen → ハルセン)。姓名の表記から取る
+        parts = name_parts(got)
+        got |= {en: parts[en] for en in names if en in parts}
+        self.ctx.log("人名の表記: " + "、".join(f"{en} → {ja}" for en, ja in got.items()))
+        return got
 
     def _drafts(self, url, todo, speakers, terms) -> dict[str, str]:
         m = self.ctx.meta

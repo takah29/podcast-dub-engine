@@ -5,9 +5,10 @@ import json
 import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from dub_core.schemas import Meta, Turn
+from dub_core.schemas import Meta, SpeakerStyle, Turn
 
 STAGE = Path(__file__).resolve().parent.parent / "stages" / "translate"
 
@@ -173,3 +174,66 @@ def test_outline_failure_does_not_stop_the_episode(common):
     points, chapters, a, asked = outline(common, [bad] * 3, ["あ"])
     assert points == chapters == [] and len(asked) == 3
     assert any("要点と目次を省略" in x for x in a.ctx.lines)
+
+
+def test_names_are_read_from_the_spelling_alone(common, monkeypatch):
+    """人名は、名前だけを PLaMo に渡して決める。カタカナで返らないものは、下調べの表記のまま。"""
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(hf_hub_download=None))
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=None))
+    plamo = importlib.import_module("adapters.plamo")
+    kana = {
+        "Orlun Teskra": "オルーン・テスクラ",
+        "Orlun": "オルン",
+        "Halsen": "ハルセン",
+        "Jane Qwyx": "Jane Qwyx",
+        "Torence Vao": "トレンス・ヴァオ",
+    }
+    a = plamo.AdapterImpl({})
+    a.ctx = Ctx()
+    a.ctx.meta = Meta(glossary={"Torence Vao": "トレンス・ヴァウ"})
+    a._complete = lambda url, prompt: next(ja for en, ja in kana.items() if f">{en}<" in prompt)
+    speakers = [
+        SpeakerStyle(speaker=s, name=n)
+        for s, n in (("S1", "オルアン・テスクラ"), ("S2", "クウィックス"), ("S3", "司会"))
+    ]
+    terms = {
+        "Orlun": "オルアン",
+        "Halsen": "ハルスン",
+        "Torence Vao": "トレンス・ヴァウ",
+        "Teskra's theorem": "定理",
+    }
+    a.english = {"S1": "Orlun Teskra", "S2": "Jane Qwyx"}
+    a.persons = ["Orlun", "Halsen", "Torence Vao"]
+    a._rename(speakers, terms, a._katakana(""))
+    assert [s.name for s in speakers] == ["オルーン・テスクラ", "クウィックス", "司会"]
+    # 名だけのときは、姓名の表記から取る。姓名が分からなければ替えない。利用者の指定も替えない
+    assert terms == {
+        "Orlun": "オルーン",
+        "Halsen": "ハルスン",
+        "Orlun Teskra": "オルーン・テスクラ",
+        "Torence Vao": "トレンス・ヴァウ",
+        "Teskra's theorem": "定理",
+    }
+    assert a.people == [s.name for s in speakers] and "オルーン" in a.names
+
+
+def test_a_role_is_not_a_name(common, tmp_path):
+    """名前の分からない話者に「司会者」と付けても、名前にしない。"""
+    a = type("Fake", (common.TranslateAdapter,), {"start": None, "ask": None})({})
+    a.ctx = Ctx()
+    a.ctx.show_dir = tmp_path
+    a.p = {"script_chars": 1000}
+    who = {"role": "司会", "tone": ""}
+    a._json = lambda *_: {
+        "speakers": [
+            {"speaker": "S1", "name": "司会者", "en": "", **who},
+            {"speaker": "S2", "name": "サラ・ヴオ", "en": "Sarah Vuo", **who},
+        ],
+        "terms": [{"en": "Sarah Vuo", "ja": "サラ・ヴオ", "person": True, "heard": []}],
+    }
+    turns = [
+        Turn(id=f"u{i}", speaker=f"S{i}", start=i, end=i + 1, text="Hi.", words=[]) for i in (1, 2)
+    ]
+    speakers, _ = a._brief(turns)
+    assert [s.name for s in speakers] == ["", "サラ・ヴオ"]
+    assert a.english == {"S2": "Sarah Vuo"} and a.persons == ["Sarah Vuo"]
