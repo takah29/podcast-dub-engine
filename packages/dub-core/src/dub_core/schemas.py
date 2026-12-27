@@ -28,7 +28,7 @@ class Part(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-# ---- 入力 ----------------------------------------------------------------
+# 入力
 
 
 # `--meta` で渡す番組・回の情報
@@ -40,7 +40,7 @@ class Meta(Doc):
     glossary: dict[str, str] = Field(default_factory=dict, description="英語 → 日本語の指定訳")
 
 
-# ---- 1 prepare -------------------------------------------------------------
+# 1 prepare
 
 
 class Span(Part):
@@ -57,7 +57,7 @@ class Vad(Doc):
     segments: list[Span]
 
 
-# ---- 2 asr -----------------------------------------------------------------
+# 2 asr
 
 
 class Word(Part):
@@ -78,7 +78,7 @@ class Asr(Doc):
     segments: list[AsrSegment]
 
 
-# ---- 3 diarize ---------------------------------------------------------------
+# 3 diarize
 
 
 class DiarSegment(Span):
@@ -102,7 +102,7 @@ class Turns(Doc):
     turns: list[Turn]
 
 
-# ---- 4 refs --------------------------------------------------------------------
+# 4 refs
 
 
 class Ref(Part):
@@ -118,7 +118,7 @@ class Refs(Doc):
     refs: list[Ref]
 
 
-# ---- 5 translate -----------------------------------------------------------------
+# 5 translate
 
 
 # 話者ごとの口調
@@ -161,7 +161,7 @@ class Translation(Doc):
     chapters: list[Chapter] = Field(default_factory=list)
 
 
-# ---- 6 tts ---------------------------------------------------------------------------
+# 6 tts
 
 
 class TtsTry(Part):
@@ -193,7 +193,7 @@ class Qc(Doc):
     segments: list[TtsSegment]
 
 
-# ---- 7 assemble --------------------------------------------------------------------------
+# 7 assemble
 
 
 class TranscriptItem(Part):
@@ -224,7 +224,7 @@ class Transcript(Doc):
     chapters: list[Chapter] = Field(default_factory=list, description="目次。作れなければ空")
 
 
-# ---- manifest ---------------------------------------------------------------------------------
+# manifest
 
 
 class StageRecord(Part):
@@ -250,7 +250,7 @@ class Manifest(Doc):
     stages: dict[str, StageRecord] = Field(default_factory=dict)
 
 
-# ---- 番組名や紹介文の翻訳(`dub translate-text`) ----------------------------------------------
+# 番組名や紹介文の翻訳(`dub translate-text`)
 
 
 # 1つの話題の文章。前の訳を、後の訳の文脈に使う
@@ -264,7 +264,7 @@ class Texts(Doc):
     items: list[TextItem]
 
 
-# ---- core とステージのプロセス間 --------------------------------------------------------------
+# core とステージのプロセス間
 
 
 # コアがステージのプロセスに渡す依頼

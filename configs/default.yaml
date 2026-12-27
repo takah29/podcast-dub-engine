@@ -16,8 +16,7 @@ stages:
       polish: true
       repo: unsloth/gemma-4-26B-A4B-it-GGUF
       file: gemma-4-26B-A4B-it-UD-Q4_K_M.gguf
-      # VRAM に載りきらない分を CPU で計算せず、よく使う部分を GPU に置く。翻訳が3〜4割速くなる。
-      # 全部載るなら何もしない。メインメモリを約 15GB 多く使う
+      # VRAM に載りきらない分のうち、よく使う部分を GPU に置く。その分メインメモリを使う
       extra_args: [--moe-cache-fit]
   tts:
     adapter: irodori
