@@ -314,7 +314,7 @@ def test_long_script_is_read_in_parts(tmp_path):
         }
 
     a._json = answer
-    assert a._cut_ads(turns) == ["寝具"]
+    assert a._cut_ads(turns) == (["寝具"], {"u100": ["Buy a mattress."]})
     assert turns[100].text == "Now back to us." and turns[99].text == "Line 99. Same."
     assert turns[60].text == "I bought a mattress. It was nice."  # 確かめで本編と分かり、残る
     ads = len(asked)

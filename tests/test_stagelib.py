@@ -497,8 +497,10 @@ def test_subtitles():
             item("u1", speaker_name="ボブ", ja="やあ。", ja_start=65.2),
             item("u2", en="Mm-hmm.", skip=True, reason="backchannel"),
             item("u3", speaker="S2", en="Buy socks.", skip=True, reason="ad"),
+            item("u4", ja="次。", en="Buy it. Next.", cut=["Buy it."], ja_start=66),
         ],
     )
     assert bilingual_text(tr) == (
         "Ep\n\n[01:05] ボブ\nやあ。\nHi.\n\n[--:--] S2(広告のため読み上げていません)\nBuy socks.\n"
+        "\n[01:06] S1\n次。\nBuy it. Next.\n(省略した広告: Buy it.)\n"
     )

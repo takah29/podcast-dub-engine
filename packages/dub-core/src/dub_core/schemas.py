@@ -146,6 +146,9 @@ class TranslationItem(Part):
     ja: str = ""
     skip: bool = False
     reason: SkipReason | None = None
+    cut: list[str] = Field(
+        default_factory=list, description="発話の一部だけを広告として省いたときの、省いた原文"
+    )
 
 
 class Point(Part):
@@ -220,6 +223,10 @@ class TranscriptItem(Part):
     ja: str
     skip: bool = False
     reason: SkipReason | None = None
+    cut: list[str] = Field(
+        default_factory=list,
+        description="発話の一部だけを広告として省いたときの、省いた原文。en の中の、続いた部分ごと",
+    )
 
 
 class Transcript(Doc):

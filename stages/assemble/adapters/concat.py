@@ -116,6 +116,7 @@ class AdapterImpl(Adapter):
                     ja=it.ja if it else "",
                     skip=skip,
                     reason=reason,
+                    cut=it.cut if it else [],
                 )
             )
         dur = len(mix) / sr

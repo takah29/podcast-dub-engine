@@ -7,6 +7,7 @@ import math
 import re
 from abc import abstractmethod
 from concurrent.futures import ThreadPoolExecutor
+from itertools import groupby
 
 import yaml
 from dub_core.schemas import (
@@ -143,7 +144,7 @@ class TranslateAdapter(Adapter):
             joined = join_split_ends(todo)
             settle_fragments(todo)
             todo = [t for t in todo if t.text]
-            ads = self._cut_ads(todo)
+            ads, cuts = self._cut_ads(todo)
             todo = [t for t in todo if t.text]
             speakers, terms = self._brief(todo)
             self.terms = terms
@@ -156,6 +157,8 @@ class TranslateAdapter(Adapter):
             points, chapters = self._outline(todo, done, speakers)
         finally:
             self.stop()
+        for k, item in done.items():
+            item.cut = cuts.get(k, [])
         items = [
             done.get(t.id)
             or TranslationItem(
@@ -212,8 +215,11 @@ class TranslateAdapter(Adapter):
 
     # ---- 広告 ----
 
-    def _cut_ads(self, turns: list[Turn]) -> list[str]:
-        """広告の文を turns の text から取り除く。発話の一部だけが広告でも、残りは訳せる。"""
+    def _cut_ads(self, turns: list[Turn]) -> tuple[list[str], dict[str, list[str]]]:
+        """広告の文を turns の text から取り除く。発話の一部だけが広告でも、残りは訳せる。
+
+        何の広告かと、発話ごとの省いた原文(続いた部分ごと)を返す。
+        """
         sents: list[tuple[Turn, str]] = []
         for t in turns:
             sents += [(t, s) for s in re.findall(r".+?(?:[.?!](?=\s|$)|$)\s*", t.text)]
@@ -233,7 +239,11 @@ class TranslateAdapter(Adapter):
         cut |= {i for i, (_, s) in enumerate(sents) if AD_BREAK.search(s.strip())}
         for t in {id(t): t for i, (t, _) in enumerate(sents) if i in cut}.values():
             t.text = "".join(s for i, (u, s) in enumerate(sents) if u is t and i not in cut).strip()
-        return what
+        cuts: dict[str, list[str]] = {}
+        for (gone, k), run in groupby(enumerate(sents), lambda x: (x[0] in cut, x[1][0].id)):
+            if gone:
+                cuts.setdefault(k, []).append("".join(s for _, (_, s) in run).strip())
+        return what, cuts
 
     def _find_ads(self, sents: list[tuple[Turn, str]]) -> list[dict]:
         """広告らしい範囲(文の番号)と、何の広告か。
