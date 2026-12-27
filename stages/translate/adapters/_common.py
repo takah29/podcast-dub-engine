@@ -6,7 +6,6 @@ import json
 import math
 import re
 from abc import abstractmethod
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import yaml
@@ -46,7 +45,8 @@ COMMON_DEFAULTS = {
     # 広告探しと下調べは台本を通して読ませる。これより長い台本(字数。1時間半ほど)は、分けて読ませる。
     # 目安は英語 3 字で 1 トークン。LLM の文脈の長さ(ctx_size)に、答えと合わせて収まるようにする
     "script_chars": 90_000,
-    "ad_votes": 3,  # 広告を探す回数。半分を超えて挙がった文だけを省く(本編を省く間違いを防ぐ)
+    "ad_checks": 3,  # 見つけた広告の範囲ごとに、本当に広告かを聞く回数。半分を超えて広告と答えたら省く
+    "ad_context": 5,  # そのときに見せる、範囲の前と後ろの文の数
     "review_passes": 2,  # 見直しで問題を探す回数。1回では見逃しがあるので、乱数を変えて繰り返す
     # 要点と目次は、訳した台本を通して読ませて作る。これより長い台本(字数。1時間半ほど)は、分けて読ませる。
     # 3時間の台本を一度に渡すと、目次が最初の30分ほどに偏った
@@ -205,9 +205,9 @@ class TranslateAdapter(Adapter):
             self.ctx.log(f"{'仕上げ' if drafts else '訳'} {len(done)}/{len(todo)} 発話")
         return done
 
-    def _info(self) -> str:
+    def _info(self, notes: bool = True) -> str:
         m = self.ctx.meta
-        rows = (("番組", m.show), ("回", m.title), ("紹介文", m.show_notes))
+        rows = (("番組", m.show), ("回", m.title), ("紹介文", m.show_notes if notes else ""))
         return "\n".join(f"{k}: {v}" for k, v in rows if v) or "(番組情報なし)"
 
     # ---- 広告 ----
@@ -220,17 +220,26 @@ class TranslateAdapter(Adapter):
         cut: set[int] = set()
         what: list[str] = []
         lines = [f"{i} {t.speaker}: {s.strip()}" for i, (t, s) in enumerate(sents)]
+        found: list[tuple[int, int, str]] = []
         for part in split_script(lines, self.p["script_chars"]):
-            c, w = self._find_ads(sents[part.start : part.stop])
-            cut |= {part.start + i for i in c}
-            what += w
+            for a in self._find_ads(sents[part.start : part.stop]):
+                found.append((part.start + a["first"], part.start + a["last"], a["what"]))
+        for (first, last, label), ad in zip(found, self._check_ads(sents, found), strict=True):
+            size = f"{label} ({first}〜{last}、{last - first + 1} 文)"
+            self.ctx.log(f"広告を省略: {size}" if ad else f"本編と判断して残す: {size}")
+            if ad:
+                cut |= set(range(first, last + 1))
+                what.append(label)
         cut |= {i for i, (_, s) in enumerate(sents) if AD_BREAK.search(s.strip())}
         for t in {id(t): t for i, (t, _) in enumerate(sents) if i in cut}.values():
             t.text = "".join(s for i, (u, s) in enumerate(sents) if u is t and i not in cut).strip()
         return what
 
-    def _find_ads(self, sents: list[tuple[Turn, str]]) -> tuple[set[int], list[str]]:
-        """広告の文の番号と、何の広告か。"""
+    def _find_ads(self, sents: list[tuple[Turn, str]]) -> list[dict]:
+        """広告らしい範囲(文の番号)と、何の広告か。
+
+        番組の紹介文は渡さない。目次に「スポンサー」とあると、広告のない部分でも、それらしい範囲を作ってしまう。
+        """
         n = len(sents)
         script = "\n".join(f"{i} {t.speaker}: {s.strip()}" for i, (t, s) in enumerate(sents))
 
@@ -241,20 +250,36 @@ class TranslateAdapter(Adapter):
                 return "範囲が広すぎます。本編を含めないでください"
             return None
 
-        user = P.ADS_USER.format(info=self._info(), script=script)
+        user = P.ADS_USER.format(info=self._info(notes=False), script=script)
+        return self._json(P.ADS_SYSTEM, user, P.ADS_SCHEMA, check)["ads"]
 
-        def find(n: int) -> list[dict]:
-            return self._json(P.ADS_SYSTEM, user, P.ADS_SCHEMA, check, n * 10)["ads"]
+    def _check_ads(
+        self, sents: list[tuple[Turn, str]], found: list[tuple[int, int, str]]
+    ) -> list[bool]:
+        """範囲ごとに、前後の文と合わせて読ませ、本当に広告かを確かめる。
 
-        votes = self._map(find, list(range(self.p["ad_votes"])))
-        count = Counter(
-            i for v in votes for i in {i for a in v for i in range(a["first"], a["last"] + 1)}
-        )
-        cut = {i for i, c in count.items() if c * 2 > len(votes)}
-        found = [a for a in max(votes, key=len) if cut & set(range(a["first"], a["last"] + 1))]
-        for a in found:
-            self.ctx.log(f"広告を省略: {a['what']} ({a['last'] - a['first'] + 1} 文)")
-        return cut, [a["what"] for a in found]
+        台本を通して探すと、会話の中で番組や企業に触れた所まで挙がる。同じ間違いを繰り返すので、
+        探す回数を増やしても防げない。その部分だけを見せると、見分けられる。
+        """
+        k, votes = self.p["ad_context"], self.p["ad_checks"]
+
+        def text(a: int, b: int) -> str:
+            rows = (f"{t.speaker}: {s.strip()}" for t, s in sents[max(0, a) : b])
+            return "\n".join(rows) or "(なし)"
+
+        def ask(job: tuple[int, int, int]) -> bool:
+            first, last, n = job
+            user = P.AD_CHECK_USER.format(
+                info=self._info(notes=False),
+                before=text(first - k, first),
+                body=text(first, last + 1),
+                after=text(last + 1, last + 1 + k),
+            )
+            d = self._json(P.AD_CHECK_SYSTEM, user, P.AD_CHECK_SCHEMA, lambda _: None, n * 10)
+            return d["kind"] == "ad"
+
+        yes = self._map(ask, [(a, b, n) for a, b, _ in found for n in range(votes)])
+        return [sum(yes[i * votes : (i + 1) * votes]) * 2 > votes for i in range(len(found))]
 
     # ---- 下調べ ----
 

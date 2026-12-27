@@ -178,6 +178,27 @@ ADS_USER = """{info}
 範囲は、宣伝が始まる文から終わる文まで。迷う文は含めません。"""
 
 
+AD_CHECK_SYSTEM = "あなたは、ポッドキャストの編集者です。台本の一部が、宣伝か本編かを見分けます。"
+
+AD_CHECK_USER = """{info}
+
+次の「調べる部分」は、宣伝かもしれないとして抜き出したものです。番組から丸ごと省いてよい宣伝か、残すべき本編かを判断してください。
+
+宣伝: スポンサーの読み上げ、サービスの売り込み、寄付・購読・有料会員のお願い、ほかの番組の宣伝のために、聞き手に向けて語られた部分
+本編: 出演者どうしの会話や、質問とその答え、話題の説明。企業・商品・番組の名前が出ていても、会話の中身なら本編
+
+直前:
+{before}
+
+調べる部分:
+{body}
+
+直後:
+{after}
+
+why に理由を短く書き、kind に ad(宣伝)か main(本編)を入れて、JSON で出力してください。"""
+
+
 PROOF_SYSTEM = "あなたは、放送台本の校正者です。日本語として壊れている字句だけを直します。"
 
 PROOF_USER = """次の台本は、そのまま声に出して読まれます。脱字・余分な字・活用の誤り・助詞の誤り・文の前と後ろのねじれなど、
@@ -240,6 +261,7 @@ BRIEF_SCHEMA = obj(
 
 
 ADS_SCHEMA = obj(ads=arr(obj(first={"type": "integer"}, last={"type": "integer"}, what=STR)))
+AD_CHECK_SCHEMA = obj(why=STR, kind={"type": "string", "enum": ["ad", "main"]})
 
 OUTLINE_SCHEMA = obj(
     points=arr(obj(text=STR, lines=arr({"type": "integer"}))),

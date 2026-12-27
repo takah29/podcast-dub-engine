@@ -288,6 +288,8 @@ def test_long_script_is_read_in_parts(tmp_path):
         )
         for i in range(120)
     ]
+    a.ctx.meta.show_notes = "スポンサーの目次"
+    turns[60].text = "I bought a mattress. It was nice."
     turns[100].text = "Buy a mattress. Now back to us."
     asked: list[str] = []
 
@@ -299,6 +301,9 @@ def test_long_script_is_read_in_parts(tmp_path):
             d = {"ads": [{**x, "what": "寝具"} for x in ads]}
             assert check(d) is None
             return d
+        if schema is mod.P.AD_CHECK_SCHEMA:
+            body = user.split("調べる部分:")[1].split("直後:")[0]
+            return {"why": "", "kind": "main" if "I bought" in body else "ad"}
         last = "Line 119" in user  # S2 の名前は、最後の部分で初めて分かる
         return {
             "speakers": [
@@ -311,15 +316,19 @@ def test_long_script_is_read_in_parts(tmp_path):
     a._json = answer
     assert a._cut_ads(turns) == ["寝具"]
     assert turns[100].text == "Now back to us." and turns[99].text == "Line 99. Same."
+    assert turns[60].text == "I bought a mattress. It was nice."  # 確かめで本編と分かり、残る
     ads = len(asked)
-    assert ads > 3 and ads % a.p["ad_votes"] == 0
+    checks = [x for x in asked if "調べる部分:" in x]
+    assert len(checks) == 2 * a.p["ad_checks"] and ads - len(checks) > 1
+    assert "Line 99." in checks[-1] and "Line 101." in checks[-1]
+    assert "スポンサーの目次" not in "".join(asked)  # 番組の紹介文は渡さない
     speakers, terms = a._brief(turns)
     briefs = asked[ads:]
     assert len(briefs) > 1 and terms == {"AI": "AI"}
     assert [s.name for s in speakers] == ["先の名", "ゲスト"]
     assert "ここまでの話者" not in briefs[0] and "S1: 先の名" in briefs[1]
     body = "\n".join(briefs)
-    assert all(body.count(f"Line {i}. ") == 1 for i in range(120) if i != 100)
+    assert all(body.count(f"Line {i}. ") == 1 for i in range(120) if i not in (60, 100))
 
 
 def test_out_of_memory_is_retried(monkeypatch):
