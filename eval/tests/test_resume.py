@@ -260,8 +260,8 @@ def test_terms_are_not_kept_for_later_episodes(tmp_path, monkeypatch):
     a = cls.__new__(cls)
     a.p, a.ctx = dict(mod.COMMON_DEFAULTS), Ctx(tmp_path, tmp_path)
     a._json = lambda *_a, **_k: {
-        "speakers": [{"speaker": "S1", "name": "Mark Hobel"}],
-        "terms": [{"en": "Anthropocene", "ja": "人新世", "heard": []}],
+        "speakers": [{"speaker": "S1", "name": "Mark Hobel", "en": "Mark Hobel"}],
+        "terms": [{"en": "Anthropocene", "ja": "人新世", "person": False, "heard": []}],
     }
     # 前の版が残した辞書は、読まない
     (tmp_path / "dict.yaml").write_text("Anthropocene: アントロポセン\n", "utf-8")
@@ -307,10 +307,20 @@ def test_long_script_is_read_in_parts(tmp_path):
         last = "Line 119" in user  # S2 の名前は、最後の部分で初めて分かる
         return {
             "speakers": [
-                {"speaker": "S1", "name": "後の名" if last else "先の名", "role": "司会"},
-                {"speaker": "S2", "name": "ゲスト" if last else "", "role": ""},
+                {
+                    "speaker": "S1",
+                    "name": "後の名" if last else "先の名",
+                    "en": "A",
+                    "role": "司会",
+                },
+                {
+                    "speaker": "S2",
+                    "name": "ゲスト" if last else "",
+                    "en": "B" if last else "",
+                    "role": "",
+                },
             ],
-            "terms": [{"en": "AI", "ja": "エーアイ", "heard": []}],
+            "terms": [{"en": "AI", "ja": "エーアイ", "person": False, "heard": []}],
         }
 
     a._json = answer
