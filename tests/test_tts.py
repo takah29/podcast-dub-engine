@@ -222,7 +222,7 @@ def test_cache_survives_a_failed_write(tmp_path, monkeypatch):
 def test_voices_yaml_survives_a_failed_write(tmp_path, monkeypatch):
     ctx = make_workdir(tmp_path)
     path = ctx.show_dir / "voices.yaml"
-    path.write_text("# 手で直した\n山田: soft-male-1\n", "utf-8")
+    path.write_text("# 手で直した\n山田: male-1\n", "utf-8")
     before = path.read_bytes()
     a = FakeTts({})
     a.ctx = ctx

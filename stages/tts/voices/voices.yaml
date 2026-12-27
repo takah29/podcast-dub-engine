@@ -2,12 +2,11 @@
 # 音量は -23 LUFS にそろえてある(手本の音量が、合成した音声に引き継がれるため)。
 # pitch は声の高さの中央値(Hz)。話者に自動で割り当てるときに使う。
 # prefer: true の声は、高さの近さによらず、その組(低い声 / 高い声)で一番よく話す人に割り当てる。
-text: へえ、そうなんですか！いや、それは知らなかったなあ。でも、言われてみると、確かにそうかもしれないですね。この前も、ちょうど友達と、そんな話をしていたんですよ。
-voices:
-  soft-male-1: {pitch: 127, about: 落ち着いた柔らかい男性の声}
-  soft-male-2: {pitch: 160, about: 少し高めの柔らかい男性の声}
-  soft-male-3: {pitch: 182, about: 明るく柔らかい、高めの男性の声}
-  soft-male-4: {pitch: 90, about: 低く柔らかい男性の声}
-  soft-female-1: {pitch: 222, about: 低めで落ち着いた柔らかい女性の声}
-  soft-female-2: {pitch: 286, about: 明るく生き生きした、高めの女性の声}
-  soft-female-3: {pitch: 235, prefer: true, about: 落ち着いていて聴きやすい女性の声}
+male-1: {pitch: 90, about: 低い男性の声}
+male-2: {pitch: 118, about: やや低い男性の声}
+male-3: {pitch: 146, about: 中くらいの高さの男性の声}
+male-4: {pitch: 182, about: 高めの男性の声}
+female-1: {pitch: 200, about: 低めの女性の声}
+female-2: {pitch: 222, about: 柔らかい女性の声}
+female-3: {pitch: 235, prefer: true, about: 落ち着いた女性の声}
+female-4: {pitch: 216, about: 明るい女性の声}

@@ -26,10 +26,9 @@ DESIGN_TEXT = (
 )
 
 
-def load_presets() -> tuple[str, dict[str, dict]]:
-    """同梱の声。(読んでいる文, 名前 → 高さなど)"""
-    d = yaml.safe_load((VOICES_DIR / "voices.yaml").read_text("utf-8"))
-    return d["text"], d["voices"]
+def load_presets() -> dict[str, dict]:
+    """同梱の声の、名前 → 高さなど"""
+    return yaml.safe_load((VOICES_DIR / "voices.yaml").read_text("utf-8"))
 
 
 def assign_presets(
@@ -72,8 +71,8 @@ def given_voices(tts: TtsModel, speakers: list[str], names: dict[str, str]) -> d
             raise ValueError(f"{k} の声の指定に未知のキーがあります: {sorted(bad)}")
         if sum(bool(v.get(x)) for x in ("preset", "ref", "design")) > 1:
             raise ValueError(f"{k} の声は、preset / ref / design のどれか1つで指定してください")
-        if v.get("preset") and v["preset"] not in load_presets()[1]:
-            names = ", ".join(load_presets()[1])
+        if v.get("preset") and v["preset"] not in load_presets():
+            names = ", ".join(load_presets())
             raise ValueError(f"同梱の声に {v['preset']} はありません({names})")
         if v.get("style") and not tts.STYLE:
             raise ValueError(f"{type(tts).__module__} は、話し方の指示 (style) に対応していません")
@@ -84,9 +83,7 @@ def voice_ref(tts: TtsModel, spk: str, v: dict) -> Ref:
     """指定された声の手本を番組のフォルダに置く"""
     if v.get("preset"):
         src = VOICES_DIR / f"{v['preset']}.flac"
-        return Ref(
-            speaker=spk, path=str(src), text=load_presets()[0], duration=sf.info(src).duration
-        )
+        return Ref(speaker=spk, path=str(src), duration=sf.info(src).duration)
     if v.get("ref"):
         src = Path(v["ref"]).expanduser()
         if not src.is_absolute():
@@ -116,7 +113,7 @@ def fill_presets(
     tts: TtsModel, voices: dict, refs: dict[str, Ref], names: dict, weight: dict
 ) -> None:
     """声の指定がない話者に、同梱の声を割り当てる。名前の分かる話者の声は覚えておく"""
-    bundled = load_presets()[1]
+    bundled = load_presets()
     presets = {k: v["pitch"] for k, v in bundled.items()}
     prefer = frozenset(k for k, v in bundled.items() if v.get("prefer"))
     path = tts.ctx.show_dir / "voices.yaml"
@@ -171,7 +168,7 @@ def standard_refs(
     }
     if not clones:
         return {}
-    bundled = load_presets()[1]
+    bundled = load_presets()
     got = assign_presets(
         {k: ref_pitch(tts.ctx, r) for k, r in clones.items()},
         weight,

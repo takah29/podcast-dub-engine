@@ -85,15 +85,16 @@ def test_designed_voice_is_reused(tmp_path):
 
 
 def test_bundled_voices_are_complete():
-    text, voices = load_presets()
-    assert text and voices
+    voices = load_presets()
+    assert {f.stem for f in VOICES_DIR.glob("*.flac")} == set(voices)
     for name, v in voices.items():
-        assert 5 <= sf.info(VOICES_DIR / f"{name}.flac").duration <= 20
-        assert v["pitch"] > 0
+        x, sr = sf.read(VOICES_DIR / f"{name}.flac")
+        assert 5 <= len(x) / sr <= 30
+        assert octaves(median_pitch(x, sr), v["pitch"]) < 0.05
 
 
 def test_bundled_voices_are_equally_loud():
-    for name in load_presets()[1]:
+    for name in load_presets():
         cmd = ["ffmpeg", "-hide_banner", "-nostats", "-i", str(VOICES_DIR / f"{name}.flac")]
         cmd += ["-af", "loudnorm=print_format=json", "-f", "null", "-"]
         err = subprocess.run(cmd, capture_output=True, text=True, check=True).stderr
@@ -141,12 +142,12 @@ def test_preferred_voice_goes_to_main_speaker():
 def test_remembered_voices_do_not_collide(tmp_path):
     (tmp_path / "show").mkdir()
     path = tmp_path / "show" / "voices.yaml"
-    path.write_text("Host: soft-female-1\nGuest: soft-female-1\n", "utf-8")
+    path.write_text("Host: female-1\nGuest: female-1\n", "utf-8")
     refs = {"S1": Ref(speaker="S1"), "S2": Ref(speaker="S2")}
     voices: dict = {}
     names = {"S1": "Guest", "S2": "Host"}
     fill_presets(make(Fake, tmp_path, {}), voices, refs, names, {"S1": 9, "S2": 1})
-    assert voices["S2"]["preset"] == "soft-female-1" != voices["S1"]["preset"]
+    assert voices["S2"]["preset"] == "female-1" != voices["S1"]["preset"]
 
 
 TONE = 0.3 * np.sign(np.sin(2 * np.pi * 120 * np.arange(48000 * 2) / 48000)).astype(np.float32)
@@ -194,7 +195,7 @@ def test_speaker_without_reference_uses_standard_voice(tmp_path, monkeypatch):
 
 def test_chosen_voice_has_no_fallback(tmp_path):
     a = make(Fake, tmp_path, {})
-    assert standard_refs(a, {"S1": Ref(speaker="S1")}, {"S1": {"preset": "soft-male-1"}}, {}) == {}
+    assert standard_refs(a, {"S1": Ref(speaker="S1")}, {"S1": {"preset": "male-1"}}, {}) == {}
 
 
 def test_reference_far_from_the_original_voice_is_rejected():

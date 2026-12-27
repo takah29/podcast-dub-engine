@@ -24,7 +24,7 @@ COMMON_DEFAULTS = {
     #   design: 声の説明、style: 話し方の指示(ほかと併用できる)
     "voices": {},
     # 指定のない話者の声。preset = 同梱の声、clone = 元の話者の声の複製
-    "default_voice": "clone",
+    "default_voice": "preset",
 }
 
 
