@@ -17,6 +17,8 @@ BACKCHANNELS = frozenset(
         *["oh really", "for sure"],
     ]
 )
+# 相づちと、文をつなぐだけの語句
+FILLERS = BACKCHANNELS | {"so", "and", "but", "well", "like", "or", "because", "then", "all right"}
 
 
 @dataclass
@@ -32,6 +34,16 @@ class TurnParams:
 
 def normalize(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s'-]", " ", text.lower()).split())
+
+
+def is_filler(text: str) -> bool:
+    """相づちやつなぎの語句だけでできているか"""
+    words = [w for x in normalize(text).split() if (w := x.strip("-'"))]
+    ends = {0}  # 語句の組み合わせで、先頭から読み終えられる位置
+    for i in range(1, len(words) + 1):
+        if any(i - n in ends and " ".join(words[i - n : i]) in FILLERS for n in (1, 2, 3)):
+            ends.add(i)
+    return len(words) in ends
 
 
 def assign_speakers(words: list[Word], diar: list[DiarSegment]) -> list[Word]:

@@ -30,6 +30,7 @@ from dub_core.stagelib.turns import (
     TurnParams,
     assign_speakers,
     build_turns,
+    is_filler,
     join_split_ends,
     settle_fragments,
 )
@@ -527,3 +528,8 @@ def test_subtitles():
         "Ep\n\n[01:05] ボブ\nやあ。\nHi.\n\n[--:--] S2(広告のため読み上げていません)\nBuy socks.\n"
         "\n[01:06] S1\n次。\nBuy it. Next.\n(省略した広告: Buy it.)\n"
     )
+
+
+def test_is_filler():
+    assert all(map(is_filler, ("Um-", "Yeah, yeah.", "Oh, all right. So", "")))
+    assert not any(map(is_filler, ("I agree.", "Yes, I think", "It's called")))

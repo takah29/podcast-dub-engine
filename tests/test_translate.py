@@ -409,3 +409,16 @@ def test_ads_are_translated_when_not_skipped(tr):
         reasons = schema["properties"]["items"]["items"]["properties"]["reason"]["enum"]
         asked[skip] = ("広告" in tr.prompts.translate_system(skip), "ad" in reasons)
     assert asked == {True: (True, True), False: (False, False)}
+
+
+def test_only_fillers_can_be_skipped(tr):
+    def reply(ids):
+        d = json.loads(answer(*[(i, "訳。") for i in ids]))
+        if len(asked) == 0:
+            d["items"][0] |= {"ja": "", "skip": True, "reason": "filler"}
+        asked.append(ids)
+        return json.dumps(d)
+
+    asked = []
+    done, a, _ = run(tr, reply, {})
+    assert not done["u0"].skip and a.repairs == 1

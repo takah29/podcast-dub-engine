@@ -3,6 +3,7 @@ from __future__ import annotations
 from dub_core.schemas import TranslationItem, Turn
 from dub_core.stagelib.idioms import idiom_notes
 from dub_core.stagelib.jatext import english_left
+from dub_core.stagelib.turns import is_filler
 
 from . import _prompts as P
 from ._brief import Brief
@@ -80,6 +81,7 @@ def _ask_window(
         f"{t.speaker}: {t.text}\n  → {done[t.id].ja or '(省略)'}" for t in before if t.id in done
     ]
     ids = [t.id for t in window]
+    fillers = {t.id for t in window if is_filler(t.text)}
     user = P.TRANSLATE_USER.format(
         brief=brief.text(llm.ctx.meta),
         context="\n".join(ctx_lines) or "(ここが冒頭)",
@@ -100,6 +102,8 @@ def _ask_window(
         if sorted(got) != sorted(ids):
             return f"id が合いません。{ids} を1つずつ出力してください"
         for i in d["items"]:
+            if i["skip"] and i["reason"] != "ad" and i["id"] not in fillers:
+                return f"{i['id']} は内容のある発話です。省かずに訳してください"
             if not i["skip"] and not i["ja"].strip():
                 return f"{i['id']} の訳が空です"
             if not i["skip"] and (word := english_left(i["ja"])):
