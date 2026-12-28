@@ -37,7 +37,6 @@ class Job:
     text: str
     ref: Ref
     style: str = ""
-    prev: int | None = None  # 続きとして読ませる、同じ発話の前の文の番号
 
 
 class TtsModel(Adapter):
@@ -56,10 +55,8 @@ class TtsModel(Adapter):
         """モデルを読み込み、モデル名を返す"""
 
     @abstractmethod
-    def synthesize(
-        self, job: Job, ref_wav: Path, seed: int, prev: tuple[str, str] | None = None
-    ) -> tuple[np.ndarray, int]:
-        """1文を読み上げる。prev は続きとして読ませる前の文(音声, 文)。(モノラル波形, サンプルレート)"""
+    def synthesize(self, job: Job, ref_wav: Path, seed: int) -> tuple[np.ndarray, int]:
+        """1文を読み上げる。(モノラル波形, サンプルレート)"""
 
     def design(self, description: str) -> tuple[np.ndarray, int]:
         """声の説明から手本の音声を作る"""

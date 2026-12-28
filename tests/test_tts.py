@@ -50,7 +50,6 @@ class Said:
     events: list[str] = []
     wrong: dict[tuple[str, int], str] = {}
     calls: list[tuple[str, int]] = []
-    prev: dict = {}
     slow: tuple[str, int] | None = None
     cut: set[tuple[str, int]] = set()
     stop_at: tuple[str, int] | str | None = None
@@ -73,7 +72,7 @@ def fake_hear(ctx, model, paths) -> list[str]:
 
 
 class FakeTts(TtsAdapter):
-    DEFAULTS = {**COMMON_DEFAULTS, "chain": True}
+    DEFAULTS = COMMON_DEFAULTS
 
     def load(self, ctx) -> str:
         Said.events.append("読み込む")
@@ -82,8 +81,7 @@ class FakeTts(TtsAdapter):
     def unload(self) -> None:
         Said.events.append("降ろす")
 
-    def synthesize(self, job, ref_wav, seed, prev=None):
-        Said.prev[job.text, seed] = prev
+    def synthesize(self, job, ref_wav, seed):
         Said.calls.append((job.text, seed))
         if Said.stop_at == (job.text, seed):
             raise Stop
@@ -132,7 +130,7 @@ def set_items(wd: Path, items) -> None:
 
 
 def reset() -> None:
-    Said.calls, Said.events, Said.wrong, Said.prev = [], [], {}, {}
+    Said.calls, Said.events, Said.wrong = [], [], {}
     Said.stop_at = Said.slow = None
     Said.cut = set()
 
@@ -313,16 +311,11 @@ def test_only_misread_sentences_are_read_again(tmp_path):
     assert len(list((ctx.workdir / "tts").iterdir())) == len(segs) + 1  # 使わない音声は残さない
 
 
-def test_too_long_audio_is_not_continued(tmp_path):
+def test_too_long_audio_is_read_again(tmp_path):
     ctx = make_workdir(tmp_path)
-    after = "あいうえおなにぬねのまみむめも。"
-    run(ctx)
-    assert Said.prev[after, 0] == ("tts/u0002_00.0.wav", X)
-    reset()
     Said.slow = (X, 0)
-    (ctx.workdir / "tts" / "_cache.json").unlink()
     run(ctx)
-    assert Said.prev[after, 0] is None and (X, 1) in Said.calls
+    assert [c for c in Said.calls if c[1]] == [(X, 1)]
 
 
 def test_cut_off_sentences_are_read_again_before_the_check(tmp_path):

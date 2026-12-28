@@ -16,7 +16,7 @@ from ._model import Job, TtsModel
 from ._spawn import hear
 
 # 音声を変えない設定。使い回しの鍵に含めない
-NOT_IN_KEY = {"voices", "default_voice", "chain"}
+NOT_IN_KEY = {"voices", "default_voice"}
 CUT_RETRIES = 2  # 途切れた文を読み直す回数
 CACHE = "tts/_cache.json"  # 文ごとの記録(鍵と結果)
 
@@ -92,7 +92,7 @@ class Reader:
         write_atomic(self.ctx.path(CACHE), json.dumps(cache, ensure_ascii=False))
 
     def _keys(self) -> list[str]:
-        """文ごとの使い回しの鍵。続けて読む前の文の鍵も含む"""
+        """文ごとの使い回しの鍵"""
         p = {k: v for k, v in self.p.items() if k not in NOT_IN_KEY}
         # 記録の形が違うものは使わない
         fields = sorted(TtsSegment.model_fields) + sorted(TtsTry.model_fields)
@@ -101,21 +101,19 @@ class Reader:
             ref = self.ctx.path(job.ref.path).read_bytes() if job.ref.path else b""
             raw = json.dumps([self.tts.name, job.text, job.ref.text, p, fields], sort_keys=True)
             raw += job.style
-            if job.prev is not None:
-                raw += self.jobs[job.prev].text + out[job.prev]
             out.append(hashlib.sha256(raw.encode() + ref).hexdigest())
         return out
 
     def _read_once(self, i: int, n: int) -> None:
         """1文を読む。途切れたら、すぐに読み直す"""
-        job, prev = self.jobs[i], self._prev(self.jobs[i])
+        job = self.jobs[i]
         ref_path = self.ctx.path(job.ref.path)
         best: np.ndarray | None = None
         level = float("inf")
         for cuts in range(CUT_RETRIES + 1):
             # 検査のあとの読み直しと、乱数を変える
             seed = self.p["seed"] + n + cuts * (self.p["max_retries"] + 1)
-            x, sr = with_memory(self.tts.synthesize, job, ref_path, seed, prev)
+            x, sr = with_memory(self.tts.synthesize, job, ref_path, seed)
             x = trim_silence(x, sr)
             if (e := end_level(x, sr)) < level:
                 best, level = x, e
@@ -126,17 +124,6 @@ class Reader:
         sf.write(self.ctx.path(try_path(self.rels[i], n)), best, sr)
         self.done[i]["tries"].append(TtsTry(duration=len(best) / sr, cuts=cuts).model_dump())
         self._save()
-
-    def _prev(self, job: Job) -> tuple[str, str] | None:
-        """続きとして読ませる、前の文の(音声, 文)"""
-        if job.prev is None:
-            return None
-        text = self.jobs[job.prev].text
-        path = best_path(self.rels[job.prev], self.done[job.prev])
-        # 息やうなり声の付いたものには続けない
-        if too_long(text, sf.info(self.ctx.path(path)).duration):
-            return None
-        return path, text
 
     def _check(self, unheard: list[tuple[int, int]]) -> None:
         """(文の番号, 読んだ回)の音声を聞き取り、読みの違いを記録する"""
@@ -195,11 +182,3 @@ def try_path(rel: str, n: int) -> str:
 def files(rel: str, r: dict) -> list[str]:
     """記録が指す音声"""
     return [rel] if r["segment"] else [try_path(rel, n) for n in range(len(r["tries"]))]
-
-
-def best_path(rel: str, r: dict) -> str:
-    """一番良い音声。検査がまだなら、最初に読んだもの"""
-    if r["segment"]:
-        return rel
-    cers = [float("inf") if t["cer"] is None else t["cer"] for t in r["tries"]]
-    return try_path(rel, cers.index(min(cers)))

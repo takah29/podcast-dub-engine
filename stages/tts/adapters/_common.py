@@ -57,15 +57,10 @@ class TtsAdapter(TtsModel):
         for it in tr.items:
             if it.skip:
                 continue
-            spk, first = speaker[it.id], len(jobs)
+            spk = speaker[it.id]
             style = voices.get(spk, {}).get("style", "")
             texts = split_sentences(it.ja, self.p["max_chars"], self.p["min_chars"])
-            for i, text in enumerate(texts):
-                job = Job(it.id, i, text, refs[spk], style)
-                if self.p.get("chain") and i:
-                    # 前の文の音声に続けて読ませる
-                    job.prev = first if self.p["chain"] == "first" else len(jobs) - 1
-                jobs.append(job)
+            jobs += [Job(it.id, i, text, refs[spk], style) for i, text in enumerate(texts)]
         return jobs
 
     def _report(self, segments: list[TtsSegment]) -> None:

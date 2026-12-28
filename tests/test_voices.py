@@ -33,7 +33,7 @@ class Fake(TtsAdapter):
     def load(self, ctx):
         return self.name
 
-    def synthesize(self, job, ref_wav, seed, prev=None):
+    def synthesize(self, job, ref_wav, seed):
         raise NotImplementedError
 
 
@@ -183,7 +183,7 @@ TONE = 0.3 * np.sign(np.sin(2 * np.pi * 120 * np.arange(48000 * 2) / 48000)).ast
 class OnlyBundledWorks(Fake):
     """同梱の声を手本にしたときだけ、正しく読めるモデル"""
 
-    def synthesize(self, job, ref_wav, seed, prev=None):
+    def synthesize(self, job, ref_wav, seed):
         self.good = Path(ref_wav).suffix == ".flac"
         return TONE, 48000
 

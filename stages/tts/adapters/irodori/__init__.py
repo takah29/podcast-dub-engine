@@ -23,7 +23,6 @@ class AdapterImpl(TtsAdapter):
         # -MF は4段の蒸留版。design は使えない
         "model": "Aratako/Irodori-TTS-v5-Small",
         "steps": None,  # None ならモデルの既定(40、-MF は 4)
-        "chain": True,  # 同じ発話の前の文の音声に続けて読ませる
         "style": "",  # 話し方の説明(日本語か英語)
         # 各文の先頭に付ける話し方の札(英語)。空なら付けない
         "tag": "[relaxed, conversational]",
@@ -63,15 +62,7 @@ class AdapterImpl(TtsAdapter):
             raise ValueError(f"{self.p['model']} は、声の説明 (design) に対応していません")
         return self._generate(text=DESIGN_TEXT, voice_caption=description, seed=self.p["seed"])
 
-    def synthesize(
-        self, job: Job, ref_wav: Path, seed: int, prev: tuple[str, str] | None = None
-    ) -> tuple[np.ndarray, int]:
-        kw = {}
-        if prev:
-            kw = {
-                "continuation_wav": str(self.ctx.path(prev[0])),
-                "original_text": self.p["tag"] + prev[1],
-            }
+    def synthesize(self, job: Job, ref_wav: Path, seed: int) -> tuple[np.ndarray, int]:
         style = job.style or self.p["style"]
         if not style and job.ref.path in self.ja_refs:
             style = self.p["original_style"]
@@ -80,5 +71,4 @@ class AdapterImpl(TtsAdapter):
             ref_wav=str(ref_wav),
             style_caption=style or None,
             seed=seed,
-            **kw,
         )

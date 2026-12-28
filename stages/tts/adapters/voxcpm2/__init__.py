@@ -21,8 +21,6 @@ class AdapterImpl(TtsAdapter):
         "model": "openbmb/VoxCPM2",
         # True: 手本の続きとして読ませる
         "continuation": False,
-        # True: 同じ発話の前の文に続けて読ませる。False: 文ごとに読む
-        "chain": True,  # "first": 発話の最初の文に続けて読ませる
         "style": "",  # 話し方の指示(例: "relaxed, conversational tone")
         "cfg_value": 2.0,
         "timesteps": 10,
@@ -47,14 +45,10 @@ class AdapterImpl(TtsAdapter):
         )
         return np.asarray(x, dtype=np.float32).reshape(-1), self.model.tts_model.sample_rate
 
-    def synthesize(
-        self, job: Job, ref_wav: Path, seed: int, prev: tuple[str, str] | None = None
-    ) -> tuple[np.ndarray, int]:
+    def synthesize(self, job: Job, ref_wav: Path, seed: int) -> tuple[np.ndarray, int]:
         torch.manual_seed(seed)  # generate には seed が無い
         kw = {}
-        if prev:
-            kw = {"prompt_wav_path": str(self.ctx.path(prev[0])), "prompt_text": prev[1]}
-        elif self.p["continuation"] and job.ref.text:
+        if self.p["continuation"] and job.ref.text:
             kw = {"prompt_wav_path": str(ref_wav), "prompt_text": job.ref.text}
         style = job.style or self.p["style"]
         x = self.model.generate(

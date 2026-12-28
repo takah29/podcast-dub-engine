@@ -48,7 +48,7 @@ def test_maker_uses_the_best_voice(tmp_path, monkeypatch):
         def load(self, ctx):
             return "fake"
 
-        def synthesize(self, job, ref_wav, seed, prev=None):
+        def synthesize(self, job, ref_wav, seed):
             said.append((job.index, seed))
             # 1文目は2回目で直り、2文目は3回とも崩れる。3文目は崩れない
             return voice([[200, 121], [240, 180, 230], [122]][job.index][seed]), sr
