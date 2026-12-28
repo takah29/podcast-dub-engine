@@ -19,6 +19,7 @@ COMMON_DEFAULTS = {
     "retries": 2,
     # 広告探しと下調べで、一度に読ませる台本の字数
     "script_chars": 90_000,
+    "skip_ads": True,  # 広告を省く
     "ad_checks": 3,  # 広告かを聞く回数。過半数で省く
     "ad_context": 5,  # そのときに見せる、前後の文の数
     "review_passes": 2,  # 見直しで問題を探す回数
@@ -30,7 +31,7 @@ COMMON_DEFAULTS = {
 
 
 class TranslateAdapter(LlmAdapter):
-    """広告を省いて訳し、要点と目次を付ける"""
+    """訳して、要点と目次を付ける。設定に応じて広告を省く"""
 
     def run(self, ctx: StageContext) -> None:
         self.ctx = ctx
@@ -42,7 +43,7 @@ class TranslateAdapter(LlmAdapter):
             joined = join_split_ends(todo)
             settle_fragments(todo)
             todo = [t for t in todo if t.text]
-            ads, cuts = cut_ads(self, todo)
+            ads, cuts = cut_ads(self, todo) if self.p["skip_ads"] else ([], {})
             todo = [t for t in todo if t.text]
             brief = make_brief(self, todo)
             done = self.translate_all(todo, brief)

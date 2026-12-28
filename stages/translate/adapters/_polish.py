@@ -106,7 +106,9 @@ def _ask_window(
                 return f"{i['id']} に英単語「{word}」が残っています。読みをカタカナで書いてください"
         return None
 
-    d = llm.ask_json(P.TRANSLATE_SYSTEM, user, P.translate_schema(ids), check, steady=True)
+    ads = llm.p["skip_ads"]
+    schema = P.translate_schema(ids, ads)
+    d = llm.ask_json(P.translate_system(ads), user, schema, check, steady=True)
     for i in d["items"]:
         done[i["id"]] = TranslationItem(
             id=i["id"],

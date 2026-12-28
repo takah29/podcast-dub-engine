@@ -29,7 +29,8 @@ terms: 人名・組織名・番組名・製品名・専門用語・略語のう�
 - heard: 音声認識が聞き間違えて、台本では en と違う綴りになっている所があれば、その綴りを台本のとおりに
   書き写す(例: en が Nora Hartwell で、台本に Nora Hartwall とあれば ["Nora Hartwall"])。無ければ空の配列"""
 
-TRANSLATE_SYSTEM = """あなたは、英語ポッドキャストを日本語に吹き替える放送作家です。
+SKIP_AD_RULE = "- ad: スポンサーの読み上げ、広告、ほかの番組の宣伝\n"
+TRANSLATE_SYSTEM = f"""あなたは、英語ポッドキャストを日本語に吹き替える放送作家です。
 あなたの訳はそのまま音声合成で読み上げられ、聞き手は耳だけで理解します。目標は、日本人の出演者が
 最初から日本語で話している番組のように聞こえることです。
 
@@ -68,8 +69,7 @@ TRANSLATE_SYSTEM = """あなたは、英語ポッドキャストを日本語に�
 次の発話は ja を空文字、skip を true にして reason を付ける
 - backchannel: 内容のない相づちだけ(yeah, right, mm-hmm)
 - filler: 言いよどみや、意味をなさない断片だけ
-- ad: スポンサーの読み上げ、広告、ほかの番組の宣伝
-質問への答えになっている yes/no や、感情のこもった反応は skip せずに訳す
+{SKIP_AD_RULE}質問への答えになっている yes/no や、感情のこもった反応は skip せずに訳す
 
 # 例
 原文: So what does that actually mean for, you know, regular people trying to buy a house?
@@ -285,14 +285,20 @@ def judge_schema(ids: list[str]) -> dict:
     return obj(items=arr(obj(id={"type": "string", "enum": ids}, why=STR, better=better)))
 
 
-def translate_schema(ids: list[str]) -> dict:
+def translate_system(skip_ads: bool) -> str:
+    """訳すときの指示。skip_ads が False なら、広告も訳させる"""
+    return TRANSLATE_SYSTEM if skip_ads else TRANSLATE_SYSTEM.replace(SKIP_AD_RULE, "")
+
+
+def translate_schema(ids: list[str], skip_ads: bool) -> dict:
+    reasons = ["", "backchannel", "filler", *(["ad"] if skip_ads else [])]
     return obj(
         items=arr(
             obj(
                 id={"type": "string", "enum": ids},
                 ja=STR,
                 skip={"type": "boolean"},
-                reason={"type": "string", "enum": ["", "backchannel", "filler", "ad"]},
+                reason={"type": "string", "enum": reasons},
             )
         )
     )

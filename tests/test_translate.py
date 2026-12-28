@@ -400,3 +400,12 @@ def test_split_script_covers_every_line(tr):
         parts = split(["a" * n for n in sizes], 100)
         assert [i for p in parts for i in p] == list(range(len(sizes)))
         assert all(len(p) for p in parts)
+
+
+def test_ads_are_translated_when_not_skipped(tr):
+    asked = {}
+    for skip in (True, False):
+        schema = tr.prompts.translate_schema(["u0"], skip)
+        reasons = schema["properties"]["items"]["items"]["properties"]["reason"]["enum"]
+        asked[skip] = ("広告" in tr.prompts.translate_system(skip), "ad" in reasons)
+    assert asked == {True: (True, True), False: (False, False)}

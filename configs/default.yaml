@@ -14,6 +14,7 @@ stages:
     adapter: plamo  # PLaMo 3 Translate の下訳を、下の LLM が話し言葉に仕上げて見直す
     params:
       polish: true
+      skip_ads: true  # false にすると、広告も訳して読み上げる
       repo: unsloth/gemma-4-26B-A4B-it-GGUF
       file: gemma-4-26B-A4B-it-UD-Q4_K_M.gguf
       # VRAM に載りきらない分のうち、よく使う部分を GPU に置く。その分メインメモリを使う
