@@ -30,7 +30,7 @@ class AdapterImpl(TtsAdapter):
         # 元の音声から日本語の手本を作って使う。False なら元の音声をそのまま使う
         "ja_ref": True,
         # 日本語の手本で読むときの、話し方の説明。style が優先
-        "clone_style": "自然な日本語の話し方。標準語の抑揚で、語尾を伸ばさず、歯切れよく話す。",
+        "original_style": "自然な日本語の話し方。標準語の抑揚で、語尾を伸ばさず、歯切れよく話す。",
     }
 
     def fetch(self, log) -> None:
@@ -47,7 +47,7 @@ class AdapterImpl(TtsAdapter):
         )
         return self.p["model"]
 
-    def clone_refs(self, refs: dict[str, Ref]) -> dict[str, Ref]:
+    def original_refs(self, refs: dict[str, Ref]) -> dict[str, Ref]:
         if not self.p["ja_ref"]:
             return refs
         out = japanese_refs(self.ctx, refs)
@@ -74,7 +74,7 @@ class AdapterImpl(TtsAdapter):
             }
         style = job.style or self.p["style"]
         if not style and job.ref.path in self.ja_refs:
-            style = self.p["clone_style"]
+            style = self.p["original_style"]
         return self._generate(
             text=self.p["tag"] + job.text,
             ref_wav=str(ref_wav),

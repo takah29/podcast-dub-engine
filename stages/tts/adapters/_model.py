@@ -23,7 +23,7 @@ COMMON_DEFAULTS = {
     #   ref: 手本にする音声ファイル(5〜20 秒)、text: その書き起こし
     #   design: 声の説明、style: 話し方の指示(ほかと併用できる)
     "voices": {},
-    # 指定のない話者の声。preset = 同梱の声、clone = 元の話者の声の複製
+    # 指定のない話者の声。preset = 同梱の声、original = 元の音声を参照した声
     "default_voice": "preset",
 }
 
@@ -65,8 +65,8 @@ class TtsModel(Adapter):
         """声の説明から手本の音声を作る"""
         raise ValueError(f"{type(self).__module__} は、声の説明 (design) に対応していません")
 
-    def clone_refs(self, refs: dict[str, Ref]) -> dict[str, Ref]:
-        """声を複製する話者の手本を、モデルに合うものに替える。モデルを読み込む前に呼ばれる"""
+    def original_refs(self, refs: dict[str, Ref]) -> dict[str, Ref]:
+        """元の音声から取った手本を、モデルに合うものに替える。モデルを読み込む前に呼ばれる"""
         return refs
 
     def unload(self) -> None:

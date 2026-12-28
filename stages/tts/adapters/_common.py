@@ -31,6 +31,8 @@ class TtsAdapter(TtsModel):
     ) -> tuple[dict[str, Ref], dict[str, dict], dict[str, Ref]]:
         """モデルを読み込み、話者ごとの手本、声の指定、標準音声を決める"""
         voices = given_voices(self, sorted(refs), names)
+        if self.p["default_voice"] not in ("preset", "original"):
+            raise ValueError("default_voice は preset か original で指定してください")
         if self.p["default_voice"] == "preset":
             fill_presets(self, voices, refs, names, weight)
         standard = standard_refs(self, refs, voices, weight)
@@ -38,9 +40,9 @@ class TtsAdapter(TtsModel):
             if not refs[spk].path:
                 self.ctx.log(f"{names.get(spk) or spk}: 手本が無いので、標準音声で読みます")
                 refs[spk] = ref
-        clones = {k: refs[k] for k, std in standard.items() if refs[k] is not std}
-        if clones:
-            refs |= self.clone_refs(clones)
+        originals = {k: refs[k] for k, std in standard.items() if refs[k] is not std}
+        if originals:
+            refs |= self.original_refs(originals)
         self.name = self.load(self.ctx)
         for spk, v in voices.items():
             if v.get("preset") or v.get("ref") or v.get("design"):

@@ -162,17 +162,17 @@ def standard_refs(
     tts: TtsModel, refs: dict[str, Ref], voices: dict, weight: dict
 ) -> dict[str, Ref]:
     """手本がまったく無いときに使う、高さの近い同梱の声"""
-    clones = {
+    originals = {
         k: r
         for k, r in refs.items()
         if not any(voices.get(k, {}).get(x) for x in ("preset", "ref", "design"))
     }
-    if not clones:
+    if not originals:
         return {}
     bundled = load_presets()
     got = assign_presets(
-        {k: ref_pitch(tts.ctx, r) for k, r in clones.items()},
-        {k: r.female for k, r in clones.items()},
+        {k: ref_pitch(tts.ctx, r) for k, r in originals.items()},
+        {k: r.female for k, r in originals.items()},
         weight,
         {k: v["pitch"] for k, v in bundled.items()},
     )

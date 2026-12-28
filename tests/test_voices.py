@@ -94,6 +94,13 @@ def test_bundled_voices_are_complete():
         assert octaves(median_pitch(x, sr), v["pitch"]) < 0.05
 
 
+def test_unknown_default_voice_is_rejected(tmp_path):
+    a = make(Fake, tmp_path, {})
+    a.p["default_voice"] = "orignal"
+    with pytest.raises(ValueError, match="default_voice"):
+        a._prepare({}, {}, {})
+
+
 def test_female_voice_is_told_from_male():
     for name in ("male-1", "male-2", "female-1", "female-2"):
         x, sr = sf.read(VOICES_DIR / f"{name}.flac", dtype="float32")
