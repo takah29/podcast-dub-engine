@@ -17,19 +17,17 @@ class AdapterImpl(TtsAdapter):
     """Irodori-TTS で読み上げる"""
 
     STYLE = True
-    ja_refs: frozenset[str] = frozenset()  # 日本語の手本のパス
     DEFAULTS = {
         **COMMON_DEFAULTS,
         # -MF は4段の蒸留版。design は使えない
         "model": "Aratako/Irodori-TTS-v5-Small",
         "steps": None,  # None ならモデルの既定(40、-MF は 4)
-        "style": "",  # 話し方の説明(日本語か英語)
+        # 話し方の説明(日本語か英語)
+        "style": "自然な日本語の話し方。標準語の抑揚で、テンポはやや速めで、語尾を伸ばさず、歯切れよく話す。",
         # 各文の先頭に付ける話し方の札(英語)。空なら付けない
         "tag": "[relaxed, conversational]",
         # 元の音声から日本語の手本を作って使う。False なら元の音声をそのまま使う
         "ja_ref": True,
-        # 日本語の手本で読むときの、話し方の説明。style が優先
-        "original_style": "自然な日本語の話し方。標準語の抑揚で、語尾を伸ばさず、歯切れよく話す。",
     }
 
     def fetch(self, log) -> None:
@@ -49,9 +47,7 @@ class AdapterImpl(TtsAdapter):
     def original_refs(self, refs: dict[str, Ref]) -> dict[str, Ref]:
         if not self.p["ja_ref"]:
             return refs
-        out = japanese_refs(self.ctx, refs)
-        self.ja_refs = frozenset(out[k].path for k in refs if out[k].path != refs[k].path)
-        return out
+        return japanese_refs(self.ctx, refs)
 
     def _generate(self, **kw) -> tuple[np.ndarray, int]:
         r = self.model.synthesize(SamplingRequest(num_steps=self.p["steps"], **kw))
@@ -63,12 +59,9 @@ class AdapterImpl(TtsAdapter):
         return self._generate(text=DESIGN_TEXT, voice_caption=description, seed=self.p["seed"])
 
     def synthesize(self, job: Job, ref_wav: Path, seed: int) -> tuple[np.ndarray, int]:
-        style = job.style or self.p["style"]
-        if not style and job.ref.path in self.ja_refs:
-            style = self.p["original_style"]
         return self._generate(
             text=self.p["tag"] + job.text,
             ref_wav=str(ref_wav),
-            style_caption=style or None,
+            style_caption=job.style or self.p["style"] or None,
             seed=seed,
         )
