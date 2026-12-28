@@ -28,9 +28,5 @@ def env_root() -> Path:
     return data_home() / "envs" / __version__
 
 
-def selected_path() -> Path:
-    return data_home() / "selected.yaml"
-
-
 def lock_path() -> Path:
     return data_home() / "run.lock"

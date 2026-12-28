@@ -136,20 +136,6 @@ def fetch_models(stage: str, adapter: str, params: dict, log=print) -> None:
         raise EnvError(f"{stage} ({adapter}): モデルを取得できませんでした(上のメッセージを参照)")
 
 
-def adapter_stages() -> dict[str, str]:
-    """選べる adapter の名前 → ステージの名前"""
-    out = {}
-    for f in sorted((bundle_root() / "stages").glob("*/adapters/[!_.]*")):
-        if f.suffix == ".py" or (f / "__init__.py").is_file():
-            out[f.stem] = f.parents[1].name
-    for name in (
-        "text",
-        "voxcpm2",
-    ):  # 1話の変換には選べないもの
-        out.pop(name, None)
-    return out
-
-
 def setup_all(config: Config, log=print, models: bool = True) -> None:
     """設定にある adapter の環境とモデルを、すべて揃える"""
     done: set[str] = set()

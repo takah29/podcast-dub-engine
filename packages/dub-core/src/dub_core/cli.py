@@ -39,14 +39,9 @@ def build_parser() -> Parser:
 
     s = sub.add_parser("setup", help="実行に必要な環境とモデルを揃える(揃っていれば確認だけ)")
     s.add_argument(
-        "adapter",
-        nargs="*",
-        help="使う adapter を選ぶ。以後の dub run でも、選び直すまでこれを使う",
-    )
-    s.add_argument(
         "--no-models", action="store_true", help="モデルは取得しない(初回の実行時に取得)"
     )
-    s.add_argument("--config", type=Path, help="使う adapter を変える設定 (YAML)")
+    s.add_argument("--config", type=Path, help="既定の設定に重ねる YAML")
 
     def common(p):
         """run と stage に共通の引数"""
@@ -111,22 +106,13 @@ def _on_term(*_) -> None:
 
 
 def _setup(ap: Parser, a: argparse.Namespace) -> int:
-    """環境とモデルを揃え、使う adapter の選択を保存する"""
-    from .config import load_config, load_selected, save_selected
-    from .envs import adapter_stages, setup_all
+    """環境とモデルを揃える"""
+    from .config import load_config
+    from .envs import setup_all
     from .runner import run_lock
 
-    known = adapter_stages()
-    if bad := [n for n in a.adapter if n not in known]:
-        ap.error(f"未知の adapter: {', '.join(bad)}({', '.join(sorted(known))})")
-    chosen = {known[n]: n for n in a.adapter}
-    if len(chosen) < len(set(a.adapter)):
-        ap.error("同じステージの adapter は、1つだけ選んでください")
     with run_lock(wait=True):
-        selected = load_selected() | chosen
-        setup_all(load_config(a.config, selected), models=not a.no_models)
-        if chosen:
-            save_selected(selected)
+        setup_all(load_config(a.config), models=not a.no_models)
     return EXIT_OK
 
 
@@ -177,7 +163,7 @@ def _run_stage(ap: Parser, a: argparse.Namespace) -> int:
 
 def _inputs(ap: Parser, a: argparse.Namespace, stages: list[str]) -> tuple[Config, Meta]:
     """設定と、番組の情報。stages は引数で指定されたステージ"""
-    from .config import load_config, load_selected
+    from .config import load_config
     from .runner import STAGE_NAMES
     from .schemas import Meta
 
@@ -191,9 +177,6 @@ def _inputs(ap: Parser, a: argparse.Namespace, stages: list[str]) -> tuple[Confi
         meta.transcript_path = str((a.meta.resolve().parent / meta.transcript_path).resolve())
     if a.keep_jingles:
         config.stages["assemble"].params["keep_jingles"] = True
-    for stage, name in load_selected().items():
-        if config.stages[stage].adapter == name:
-            print(f"{stage}: {name} を使います(dub setup で選択)")
     return config, meta
 
 

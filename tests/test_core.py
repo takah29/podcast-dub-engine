@@ -102,38 +102,6 @@ def test_setup_fetches_models_unless_told_not_to(dummy, capfd):
     assert cli.run(["setup"]) == 1
 
 
-def test_setup_selects_the_adapter_for_later_runs(dummy, capfd):
-    tmp, audio, root = dummy
-    f = root / "stages/tts/adapters/dummy.py"
-    text = f.read_text() + "\n    def fetch(self, log):\n        log('extra ' + self.p['text'])\n"
-    extra = f.parent / "extra.py"
-    extra.write_text(text.replace("log('extra '", "raise OSError('net'"))
-    assert cli.run(["setup", "extra"]) == 1
-    assert config.load_config().stages["tts"].adapter == "dummy"  # 揃わなければ切り替えない
-
-    extra.write_text(text)
-    assert cli.run(["setup", "extra"]) == 0
-    out = capfd.readouterr().out
-    assert "extra x" in out and "asr" in out  # ほかのステージも揃い、すぐ変換できる
-    work = tmp / "w"
-    assert cli.run(["run", str(audio), "--workdir", str(work)]) == 0
-    assert json.loads((work / "manifest.json").read_text())["stages"]["tts"]["adapter"] == "extra"
-    assert "extra を使います" in capfd.readouterr().out
-    assert cli.run(["setup"]) == 0  # 選び直さなければ、そのまま
-    assert config.load_config().stages["tts"].adapter == "extra"
-    # --config の指定が優先
-    c = conf(tmp, tts={"adapter": "dummy"})
-    assert config.load_config(c).stages["tts"].adapter == "dummy"
-    config.save_selected({"tts": "dummy"})
-    assert config.load_selected() == {}
-
-    (root / "stages/tts/adapters/other.py").write_text(text)
-    for bad in (["nope"], ["extra", "other"]):
-        with pytest.raises(SystemExit) as e:
-            cli.run(["setup", *bad])
-        assert e.value.code == cli.EXIT_USAGE
-
-
 def test_failure_then_resume(dummy, capsys):
     tmp, audio, _ = dummy
     work = tmp / "w"
@@ -403,7 +371,6 @@ def test_translate_text(dummy, capsys):
     tmp, _, root = dummy
     (root / "stages/translate/adapters/text.py").write_text(TEXT_ADAPTER)
     src, dst = tmp / "in.json", tmp / "out.json"
-    assert "text" not in envs.adapter_stages()  # 変換の adapter としては選べない
     src.write_text('{"items": [{"id": "e1", "context": "番組", "texts": ["Title", "a\\nb"]}]}')
     assert cli.run(["translate-text", str(src), str(dst)]) == cli.EXIT_OK
     assert "[translate] 1/1 件" in capsys.readouterr().out
