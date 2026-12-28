@@ -5,7 +5,7 @@ import re
 from dub_core.schemas import Texts
 from huggingface_hub import hf_hub_download
 
-from .llama_cpp import LlamaServer, install
+from ._llama import LlamaServer, install
 from .plamo import AdapterImpl as Plamo
 from .plamo import build_prompt
 

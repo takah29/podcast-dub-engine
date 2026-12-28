@@ -1,4 +1,4 @@
-# ローカル LLM を llama.cpp で動かす。VRAM に載りきらない層は CPU に置く
+# モデルを llama.cpp で動かす。VRAM に載りきらない層は CPU に置く
 
 import hashlib
 import os
@@ -12,8 +12,6 @@ from pathlib import Path
 from dub_core.paths import data_home
 from dub_core.stage_api import StageContext
 from huggingface_hub import hf_hub_download
-
-from .openai_compat import AdapterImpl as OpenAICompat
 
 BUILD = "b13504"
 ASSETS = {
@@ -88,35 +86,3 @@ class LlamaServer:
             self.proc.terminate()
             self.proc.wait(timeout=60)
         self.log_file.close()
-
-
-class AdapterImpl(OpenAICompat):
-    """llama-server で動かす LLM で訳す"""
-
-    DEFAULTS = {
-        **{k: v for k, v in OpenAICompat.DEFAULTS.items() if k not in ("base_url", "model")},
-        "repo": "",
-        "file": "",
-        "ctx_size": 49152,
-        "extra_args": [],
-        "parallel": 6,  # 同時に流す数。ctx_size を分け合う
-    }
-    server: LlamaServer | None = None
-
-    def fetch(self, log) -> None:
-        install(log)
-        hf_hub_download(self.p["repo"], self.p["file"])
-
-    def start(self, ctx: StageContext) -> str:
-        p = self.p
-        self.server = LlamaServer(
-            ctx, p["repo"], p["file"], p["ctx_size"], p["extra_args"], p["parallel"]
-        )
-        self.p["model"] = p["file"]
-        self._connect(f"{self.server.url}/v1")
-        return self.server.name
-
-    def stop(self) -> None:
-        if self.server:
-            self.server.stop()
-            self.server = None

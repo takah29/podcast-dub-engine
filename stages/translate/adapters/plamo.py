@@ -6,13 +6,15 @@ import re
 import urllib.request
 
 from dub_core.schemas import TranslationItem, Turn
+from dub_core.stage_api import StageContext
 from dub_core.stagelib.jatext import finish, spoken_form
 from huggingface_hub import hf_hub_download
+from openai import OpenAI
 
 from ._brief import Brief
+from ._common import COMMON_DEFAULTS, TranslateAdapter
+from ._llama import LlamaServer, install
 from ._polish import Done, translate_turns
-from .llama_cpp import AdapterImpl as LlamaCpp
-from .llama_cpp import LlamaServer
 
 
 def _tag(name: str, body: str = "", **attrs: str) -> str:
@@ -46,11 +48,22 @@ def name_parts(names: dict[str, str]) -> dict[str, str]:
     return out
 
 
-class AdapterImpl(LlamaCpp):
+class AdapterImpl(TranslateAdapter):
     """PLaMo で下訳を作り、LLM で話し言葉に整える"""
 
     DEFAULTS = {
-        **LlamaCpp.DEFAULTS,
+        **COMMON_DEFAULTS,
+        "repo": "",
+        "file": "",
+        "ctx_size": 49152,
+        "extra_args": [],
+        "parallel": 6,  # 同時に流す数。ctx_size を分け合う
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "max_tokens": 8192,
+        "thinking": False,
+        "think_budget": 1500,
+        "timeout": 1800,
         "plamo_repo": "pfnet/plamo-3-translate-8b-GGUF",
         "plamo_file": "plamo-3-translate-8b-Q4_K_M.gguf",
         "plamo_ctx": 16384,
@@ -58,10 +71,54 @@ class AdapterImpl(LlamaCpp):
         "form": "polite",  # polite / plain / 空(モデルに任せる)
         "polish": False,
     }
+    server: LlamaServer | None = None
 
     def fetch(self, log) -> None:
-        super().fetch(log)
+        install(log)
+        hf_hub_download(self.p["repo"], self.p["file"])
         hf_hub_download(self.p["plamo_repo"], self.p["plamo_file"])
+
+    def start(self, ctx: StageContext) -> str:
+        """指示に従える LLM を起動する"""
+        p = self.p
+        self.server = LlamaServer(
+            ctx, p["repo"], p["file"], p["ctx_size"], p["extra_args"], p["parallel"]
+        )
+        self.workers = p["parallel"]
+        self.client = OpenAI(base_url=f"{self.server.url}/v1", api_key="none", timeout=p["timeout"])
+        return self.server.name
+
+    def stop(self) -> None:
+        if self.server:
+            self.server.stop()
+            self.server = None
+
+    def ask(
+        self,
+        system: str,
+        user: str,
+        schema: dict,
+        seed: int,
+        steady: bool = False,
+    ) -> str:
+        r = self.client.chat.completions.create(
+            model=self.p["file"],
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            temperature=0 if steady else self.p["temperature"],
+            top_p=self.p["top_p"],
+            max_tokens=self.p["max_tokens"],
+            seed=seed,
+            response_format={
+                "type": "json_schema",
+                "json_schema": {"name": "out", "strict": True, "schema": schema},
+            },
+            extra_body={
+                "chat_template_kwargs": {"enable_thinking": self.p["thinking"]},
+                # 考える長さの上限(llama.cpp の拡張)
+                "thinking_budget_tokens": self.p["think_budget"],
+            },
+        )
+        return r.choices[0].message.content or ""
 
     def model_name(self, started: str) -> str:
         how = "下調べと仕上げ" if self.p["polish"] else "下調べ"
