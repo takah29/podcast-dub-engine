@@ -35,13 +35,14 @@ class TranslateAdapter(LlmAdapter):
 
     def run(self, ctx: StageContext) -> None:
         self.ctx = ctx
-        turns = Turns.load(ctx.path("turns.json")).turns
+        doc = Turns.load(ctx.path("turns.json"))
+        turns = doc.turns
         todo = [t for t in turns if t.kind == "speech"]
         fixed = 0
         model = self.start(ctx)
         try:
             joined = join_split_ends(todo)
-            settle_fragments(todo)
+            settle_fragments(todo, doc.keep_all_speech)
             todo = [t for t in todo if t.text]
             ads, cuts = cut_ads(self, todo) if self.p["skip_ads"] else ([], {})
             todo = [t for t in todo if t.text]

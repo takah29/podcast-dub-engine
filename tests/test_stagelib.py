@@ -533,3 +533,45 @@ def test_subtitles():
 def test_is_filler():
     assert all(map(is_filler, ("Um-", "Yeah, yeah.", "Oh, all right. So", "")))
     assert not any(map(is_filler, ("I agree.", "Yes, I think", "It's called")))
+
+
+def test_keep_all_speech_keeps_short_utterances():
+    p = TurnParams(keep_all_speech=True)
+
+    def built(*script):
+        ts = build_turns(words(list(script)), p)
+        return [(t.speaker, t.kind, t.text) for t in ts]
+
+    # 言い切った発話は残し、相づちは相づちのまま
+    assert built(("A", "It works."), ("B", "I agree."), ("A", "It is fast.")) == [
+        ("A", "speech", "It works."),
+        ("B", "speech", "I agree."),
+        ("A", "speech", "It is fast."),
+    ]
+    assert built(("A", "It works."), ("B", "Yeah."), ("A", "It is fast."))[1][1] == "backchannel"
+
+
+def test_keep_all_speech_returns_a_piece_to_its_sentence():
+    ws = words([("A", "We cannot absorb"), ("B", "change like this"), ("A", "quickly.")])
+    for w in ws:  # 前後に、つながっているとはみなせない間を空ける
+        w.start += {"A": 0.0, "B": 0.2}[w.speaker or ""] + (0.4 if w.text == "quickly." else 0)
+        w.end = w.start + 0.2
+    ts = build_turns(ws, TurnParams(keep_all_speech=True))
+    assert [t.text for t in ts] == ["We cannot absorb change like this quickly."]
+
+
+def test_settle_fragments_keeps_words_with_content():
+    def settle(speakers, *texts):
+        ts = [
+            Turn(id=f"u{i}", speaker=s, text=t, words=[], start=i, end=i + 1)
+            for i, (s, t) in enumerate(zip(speakers, texts, strict=True))
+        ]
+        settle_fragments(ts, keep=True)
+        return [t.text for t in ts]
+
+    assert settle("AA", "I have a show. It's called", "Eye on Tea.") == [
+        "I have a show.",
+        "It's called Eye on Tea.",
+    ]
+    assert settle("AB", "We lost. For humanity,", "I see it.")[0] == "We lost. For humanity,"
+    assert settle("AB", "We lost. Um-", "I see it.")[0] == "We lost."

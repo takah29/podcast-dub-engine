@@ -17,6 +17,7 @@ TURN_DEFAULTS = {
     "max_backchannel_sec": 1.0,
     "max_gap_sec": 2.0,
     "max_turn_sec": 45.0,
+    "keep_all_speech": False,
 }
 
 
@@ -48,7 +49,7 @@ class DiarizeAdapter(Adapter):
                 segs, words = move_speakers(moved, segs, words)
                 turns = build_turns(words, params)
         Diar(model=model, segments=segs).save(ctx.path("diar.json"))
-        Turns(turns=turns).save(ctx.path("turns.json"))
+        Turns(turns=turns, keep_all_speech=params.keep_all_speech).save(ctx.path("turns.json"))
         back = sum(t.kind == "backchannel" for t in turns)
         ctx.log(
             f"話者 {len({t.speaker for t in turns})} 人、発話 {len(turns) - back}、相づち {back}"

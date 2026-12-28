@@ -29,6 +29,7 @@ class TurnParams:
     max_backchannel_sec: float = 1.0
     max_gap_sec: float = 2.0  # 同じ話者でもこれ以上黙ったら別の発話にする
     max_turn_sec: float = 45.0  # 長い独演を、文末でいくつかの発話に分ける長さ
+    keep_all_speech: bool = False  # 短い発話も、相づちやつなぎの語句だけでなければ残す
     backchannels: frozenset[str] = field(default=BACKCHANNELS)
 
 
@@ -149,7 +150,23 @@ def is_backchannel(t: Turn, p: TurnParams) -> bool:
     if normalize(t.text) in p.backchannels:
         return True
     short = len(t.words) <= p.max_backchannel_words and t.duration <= p.max_backchannel_sec
+    if p.keep_all_speech and not is_filler(t.text):
+        return False
     return short and t.text.rstrip()[-1:] != "?"  # 短い問い返しは残す
+
+
+def _is_piece(main: Turn, t: Turn, after: Turn, p: TurnParams) -> bool:
+    """t が、main の文の途中で別の話者とされた、文の切れ端か"""
+    whole = t.text[:1].isupper() and t.text.rstrip()[-1:] in ".?!"
+    return (
+        t.speaker != main.speaker == after.speaker
+        and main.text.rstrip()[-1:] not in ".?!"
+        and after.start - main.end <= p.max_gap_sec
+        and len(t.words) <= p.max_backchannel_words
+        and t.duration <= p.max_backchannel_sec
+        and not whole
+        and not is_filler(t.text)
+    )
 
 
 def _split_long(t: Turn, max_sec: float) -> list[Turn]:
@@ -183,6 +200,11 @@ def build_turns(words: list[Word], p: TurnParams | None = None) -> list[Turn]:
     back: dict[int, list[Turn]] = {}  # main の添字 → その途中の相づち
     i = 0
     while i < len(runs):
+        t, after = runs[i], runs[i + 1] if i + 1 < len(runs) else None
+        if p.keep_all_speech and main and after and _is_piece(main[-1], t, after, p):
+            main[-1] = _make(main[-1].words + t.words + after.words)
+            i += 2
+            continue
         # 相づちが続く範囲を読み飛ばして、前と同じ話者に戻るかを見る
         j = i
         while main and j < len(runs) and runs[j].speaker != main[-1].speaker:
@@ -213,15 +235,23 @@ def build_turns(words: list[Word], p: TurnParams | None = None) -> list[Turn]:
     return [t.model_copy(update={"id": f"u{n:04d}"}) for n, t in enumerate(out, 1)]
 
 
-def settle_fragments(turns: list[Turn], max_words: int = 2) -> None:
-    """言い終えた文の後に残った1〜2語を片付ける。次の発話が小文字で始まれば移し、そうでなければ落とす"""
+def settle_fragments(turns: list[Turn], keep: bool = False, max_words: int = 2) -> None:
+    """言い終えた文の後に残った1〜2語を片付ける。次の発話が小文字で始まれば移し、そうでなければ落とす。
+    keep なら、落とすのは相づちやつなぎの語句だけ。ほかは同じ話者の次の発話へ移すか、そのまま残す
+    """
     for k, t in enumerate(turns):
         m = re.search(r"^(.*[.?!]\"?)\s+([^.?!]+)$", t.text.strip(), re.DOTALL)
         if not m or len(m.group(2).split()) > max_words:
             continue
+        rest, after = m.group(2).strip(), turns[k + 1] if k + 1 < len(turns) else None
+        move = after and after.text[:1].islower()
+        if keep and not is_filler(rest):
+            move = move or (after and after.text and after.speaker == t.speaker)
+            if not move:
+                continue
         t.text = m.group(1)
-        if k + 1 < len(turns) and turns[k + 1].text[:1].islower():
-            turns[k + 1].text = f"{m.group(2).strip()} {turns[k + 1].text}"
+        if after and move:
+            after.text = f"{rest} {after.text}"
 
 
 def join_split_ends(turns: list[Turn], max_words: int = 2, max_gap: float = 1.0) -> set[str]:

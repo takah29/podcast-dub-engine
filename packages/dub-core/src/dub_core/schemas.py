@@ -106,6 +106,7 @@ class Turn(Span):
 
 class Turns(Doc):
     turns: list[Turn]
+    keep_all_speech: bool = Field(False, description="意味のある短い発話を、省かずに残すか")
 
 
 # 4 refs
