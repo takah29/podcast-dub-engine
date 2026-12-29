@@ -2,7 +2,7 @@
 name = "dub-core"
 dynamic = ["version"]
 description = "英語の会話音声を日本語の会話音声に変換するバッチエンジン(CLI・schemas・ステージ実行部)"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = ["pydantic>=2.7", "pyyaml>=6"]
 
 [project.scripts]
